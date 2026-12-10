@@ -7,13 +7,12 @@
 
 ## 当前卡点
 
-- 还没推到 GitHub（RealFoye/shiftnote），等作者决定。
+- 仓库目前是私有的。公开前还差对照实验的数据（见下一步）。
 
 ## 下一步
 
 - 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
-- 开源前：hook 改成共享安装（配置里不写本机路径），没装 shiftnote 时静默跳过，加 `shiftnote doctor` 检查各家 hook 是否真的在触发。
 - M2 对照实验：对照组是"普通 HANDOFF.md 加一句先跑测试"，实验组是 shiftnote；跑 10–20 条跨 agent 的交接链。指标：说法失实率、无证据说法的比例、B 误信的次数、重复踩坑的次数、完成率和花费。结果不管好坏都写进 README。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
@@ -33,6 +32,11 @@
 - 2026-12-10 提交信息里不写是哪个 agent 做的，归属看 `.shiftnote/sessions/`。agent 决定。理由：用户规定 git 里不出现 AI 署名。
 - 2026-12-10 PostToolUse 在 agent 改文件时也触发（Claude Code 的 Edit/Write、Codex 的 apply_patch、Antigravity 的 edit_file/write_file），这样交接条目当场就记到改它的会话名下（f7a0f39）。agent 决定。理由：只在跑命令或收工时才检查的话，另一个 agent 的 hook 可能先看到这处改动，把功劳记走。
 - 用户要求给 `shiftnote review` 加 `--model` 并按完整模型名筛选。Codex 采用区分大小写的匹配，命中会话里的任意一个模型即保留该会话。和 `--agent`、`--since` 一起筛选后再取 `--last`。
+- 2026-12-10 推到 GitHub，先建成私有仓库 RealFoye/shiftnote（91b4f18）。agent 建议，用户同意。理由：先有一份备份，也方便云端 agent 接手。公开要等三件事：开源前的改造、个人痕迹的清理、对照实验的数据。
+- 2026-12-10 hook 改为共享安装：配置里不写本机路径，提交进仓库；运行时先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找，两处都没有就什么都不做（退出码 0）。本仓库自己也换成了共享安装。agent 按用户"按你的推荐来做"的授权决定。理由：别人克隆后不用再手动装 hook，没装 shiftnote 的人也不会看到报错。
+- 2026-12-10 装共享版时，自动从 `.claude/settings.local.json` 里删掉旧的 `--local` shiftnote hook，只删这几条，其他设置不动。agent 决定。理由：两份配置里都有的话，每个事件会跑两次。
+- 2026-12-10 新增 `shiftnote doctor`：检查设置，并根据本机存下的 hook 原始数据，判断每家 agent 的 hook 有没有真正触发过；Codex 的 hook 改过之后还没触发，它会提醒去 `/hooks` 重新确认。agent 决定。理由：第二轮开工时，Codex 因为 hook 改过就默默跳过了，光看配置文件发现不了。
+- 2026-12-10 个人痕迹保留不改。agent 按授权决定。理由：claude.ai 会话 ID 只有作者登录后才打得开，又记录了想法的来源；两条引用临时脚本的证据中，ev-ed5fcb 已由回归测试 `test_snapshot_sees_same_second_same_size_edits` 覆盖，ev-e32d51 读的是作者自己的 agent 日志，换谁也没法重跑。
 
 ## 否决的方案
 
@@ -42,6 +46,7 @@
 - 用 git notes 存检查结果。agent 否决。理由：notes 默认不随 clone/fetch 走，云端 agent 拿不到。
 - 给 Antigravity 接编辑拦截（PreToolUse）。agent 暂缓。理由：文档没说清"放行"该返回什么，返回错了可能改变用户的权限提示。
 - 单独适配 Gemini CLI。agent 否决。理由：官方说明 2026-06-18 起已被 Antigravity CLI 取代。
+- 现在就公开仓库。agent 建议暂缓，用户同意。理由：现在的 hook 是本机专用配置，别人克隆下来用不了；README 里"比普通交接文档好"这个说法还没有数据支撑。
 
 ## 踩坑
 
@@ -76,5 +81,11 @@
 - 2026-12-10 Antigravity 的收工提醒在真实会话里生效了：本会话提交 78651b5 后按要求先未更新交接记录，结束前被 Stop hook 拦下要求补写，本条与上一条均在被拦后补写。同时观察到沙箱内返回退出码 128 的 `git add` 与 `git commit` 在收工提醒的命令列表里仍被记为 `exit 0`，可对照 `.shiftnote/local/payloads/` 核对 Antigravity PostToolUse 的退出状态字段。
 - 第二轮真实试用（2026-12-10）：Codex（gpt-6.2-sol）加了 `review --model`（72358ea），Antigravity（gemini-4-neon-high）补了 README（78651b5）。归属全部正确：模型名没再被自报覆盖，提交和交接条目都记到了各自名下。Antigravity 提交后没写交接，被 Stop hook 拦下补写，`decision: continue` 在真实环境里生效。
 - 用两家第二轮的真实日志验证新的退出码读取：Codex 会话日志里 33 条命令全部查对（含 1 和 4），Antigravity 的 128 和 0 都读对 [ev-e32d51]。
+- 别人克隆项目后，hook 是否需要每次提醒才生效（回答作者的提问，2026-12-10）：不需要，一次性设置之后会自动加载。
+  - Claude Code：项目里的 `.claude/settings.json`，在信任这个文件夹之后自动加载。
+  - Codex：项目要受信任，hook 还要在 `/hooks` 里逐个确认；hook 内容一改就要重新确认。第二轮开工时就碰到了：hook 没有运行，直到作者重新确认。
+  - Antigravity：在这两轮试用里，`.agents/hooks.json` 打开就生效，没有确认这一步。
+  - 前提是：配置要用共享安装（不写本机路径），而且每个人都装好了 shiftnote。
+- Codex 从 0.172 升到 0.175 后，hook 数据的格式变了：PostToolUse 的 `tool_response` 从带包装的输出，变成了纯文本。今后 Codex 升级时，要对照 `.shiftnote/local/payloads/` 里保存的原始数据重新核对一遍。
 
 ## 目标修改提议
