@@ -89,7 +89,7 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 | `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
 | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
-| `shiftnote review [--last N] [--since 日期]` | 按会话列出谁做了什么，供人审阅 |
+| `shiftnote review [--agent 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 精确匹配记录中的 agent 名称 |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
 | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |

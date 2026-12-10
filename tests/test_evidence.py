@@ -162,6 +162,35 @@ def test_review_lists_who_did_what(repo):
     assert json.loads(next((repo / ".shiftnote/sessions").glob("*codex*.json")).read_text())["agent"] == "codex"
 
 
+@pytest.mark.parametrize(
+    ("args", "sessions"),
+    [
+        (["--agent", "cursor"], ["cursor-new", "cursor-old"]),
+        (["--agent", "cursor", "--last", "1"], ["cursor-new"]),
+        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"]),
+        (["--agent", "cur"], []),
+    ],
+)
+def test_review_filters_sessions_by_agent(repo, args, sessions):
+    for sid, agent, model, date in [
+        ("cursor-old", "cursor", "model-one", "2026-06-01"),
+        ("cursor-new", "cursor", "model-two", "2026-06-02"),
+        ("nightly", "cursor-nightly", "model-two", "2026-06-03"),
+    ]:
+        write(
+            repo,
+            f".shiftnote/sessions/{sid}.json",
+            json.dumps({"key": sid, "agent": agent, "models": [model], "started_at": f"{date}T10:00:00+00:00"}),
+        )
+
+    proc = shiftnote(repo, "review", *args)
+    assert proc.returncode == 0, proc.stderr
+    shown = [line.split("`")[1] for line in proc.stdout.splitlines() if line.startswith("session `")]
+    assert shown == sessions
+    if not sessions:
+        assert "No sessions found for agent 'cur'." in proc.stdout
+
+
 def test_no_patch_before_the_first_commit(tmp_path):
     from conftest import git
 

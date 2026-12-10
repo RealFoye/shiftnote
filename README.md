@@ -100,7 +100,7 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote run -- <command>` | Run a command and record the result as evidence; prints an evidence ID |
 | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
 | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
-| `shiftnote review [--last N] [--since DATE]` | Who did what, session by session, for a human reviewer |
+| `shiftnote review [--agent NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` matches the recorded agent name exactly. |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
 | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |

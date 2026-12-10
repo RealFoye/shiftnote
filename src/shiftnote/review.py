@@ -11,20 +11,23 @@ from .session import label, list_records
 ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
 
 
-def build_review(root: Path, *, last: int | None = None, since: str | None = None) -> str:
+def build_review(root: Path, *, agent: str | None = None, last: int | None = None, since: str | None = None) -> str:
     records = list_records(root)
+    if agent is not None:
+        records = [r for r in records if (r.get("agent") or "unknown") == agent]
     if since:
         records = [r for r in records if str(r.get("started_at", "")) >= since]
     if last:
         records = records[:last]
+    out = ["# shiftnote review", ""]
+    if not records:
+        out.append("No sessions recorded yet." if agent is None else f"No sessions found for agent {agent!r}.")
+        return "\n".join(out) + "\n"
+
     evidence_by_session: dict[str, list[dict]] = {}
     for rec in all_evidence(root):
         evidence_by_session.setdefault(rec.get("session") or "", []).append(rec)
 
-    out = ["# shiftnote review", ""]
-    if not records:
-        out.append("No sessions recorded yet.")
-        return "\n".join(out) + "\n"
     out.append(
         f"{len(records)} session(s), newest first. Entries are attributed by comparing HANDOFF.md at the "
         "start and end of each session; evidence is recorded by the tool, not written by the agent."

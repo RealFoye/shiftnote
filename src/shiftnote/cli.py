@@ -62,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     _who(p)
 
     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
+    p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
     p.add_argument("--last", type=int, help="only the latest N sessions")
     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
 
@@ -248,8 +249,11 @@ def main(argv: list[str] | None = None) -> int:
         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
         return 2
 
-    ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
     try:
+        if args.command == "review":
+            sys.stdout.write(build_review(root, agent=args.agent, last=args.last, since=args.since))
+            return 0
+        ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
         if args.command == "brief":
             cur = current_session(root, ident)
             sys.stdout.write(build_brief(root, load_config(root), run=not args.no_run, session=cur))
@@ -260,9 +264,6 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_rerun(root, args.id, ident)
         if args.command == "save":
             return cmd_save(root, if_needed=args.if_needed, ident=ident)
-        if args.command == "review":
-            sys.stdout.write(build_review(root, last=args.last, since=args.since))
-            return 0
         if args.command == "approve":
             return cmd_approve(root, args.message)
         if args.command == "check":
