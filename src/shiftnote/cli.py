@@ -192,7 +192,7 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
     if same_code:
         lines.append("  code: the same as when the evidence was recorded")
     else:
-        lines.append(f"  code: differs. The original ran on {(old.get('commit') or 'no commit')[:7]}"
+        lines.append(f"  code: differs. The original ran on {(old.get('commit') or '')[:7] or 'no commit yet'}"
                      + (" plus uncommitted changes" if old.get("dirty") else "") + ".")  # fmt: skip
         if old.get("patch"):
             lines.append(f"  to reproduce exactly: git stash -u && git checkout {old.get('commit')} && "
