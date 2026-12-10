@@ -1,0 +1,74 @@
+"""``shiftnote review``: who did what, session by session, for a human to read."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import handoff
+from .evidence import all_evidence, summary
+from .session import label, list_records
+
+ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
+
+
+def build_review(root: Path, *, last: int | None = None, since: str | None = None) -> str:
+    records = list_records(root)
+    if since:
+        records = [r for r in records if str(r.get("started_at", "")) >= since]
+    if last:
+        records = records[:last]
+    evidence_by_session: dict[str, list[dict]] = {}
+    for rec in all_evidence(root):
+        evidence_by_session.setdefault(rec.get("session") or "", []).append(rec)
+
+    out = ["# shiftnote review", ""]
+    if not records:
+        out.append("No sessions recorded yet.")
+        return "\n".join(out) + "\n"
+    out.append(
+        f"{len(records)} session(s), newest first. Entries are attributed by comparing HANDOFF.md at the "
+        "start and end of each session; evidence is recorded by the tool, not written by the agent."
+    )
+    for record in records:
+        start = str(record.get("started_at", ""))[:16].replace("T", " ")
+        end = str(record.get("last_seen_at", ""))[11:16]
+        out += ["", f"## {start}–{end} · {label(record)}"]
+        meta = [f"session `{record.get('session_id') or record.get('key')}`"]
+        checks = record.get("checks") or {}
+        if checks:
+            meta.append("checks at last save: " + ", ".join(f"{k} {v}" for k, v in checks.items()))
+        out.append(" · ".join(meta))
+
+        flags: list[str] = []
+        commits = record.get("commits") or []
+        if commits:
+            out += ["", "### Commits"] + [f"- {c.get('sha', '')[:7]} {c.get('subject', '')}" for c in commits]
+
+        added = (record.get("handoff") or {}).get("added") or {}
+        for key in ORDER:
+            items = added.get(key) or []
+            if not items:
+                continue
+            out += ["", f"### {handoff.TITLES[key]}"]
+            for entry in items:
+                out.append(entry)
+                if key == "dead_ends" and not handoff.cited(entry):
+                    flags.append(f"Dead end without evidence: {handoff.normalize(entry.splitlines()[0])[:100]}")
+
+        removed = (record.get("handoff") or {}).get("removed") or {}
+        if removed:
+            out += ["", "### Removed from HANDOFF.md"]
+            for key in ORDER:
+                for entry in removed.get(key) or []:
+                    out.append(f"- ({handoff.TITLES[key]}) {handoff.normalize(entry.splitlines()[0])}")
+            flags.append("This session removed handoff entries; check they were obsolete.")
+
+        evidence = evidence_by_session.get(record.get("key") or "", [])
+        if evidence:
+            out += ["", "### Evidence"] + [f"- {e['id']}: {summary(e)}" for e in evidence]
+
+        if commits and not added:
+            flags.append("Committed work without adding anything to HANDOFF.md.")
+        if flags:
+            out += ["", "### Check these"] + [f"- {f}" for f in flags]
+    return "\n".join(out) + "\n"

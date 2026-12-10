@@ -1,0 +1,297 @@
+"""``shiftnote brief``: what the incoming agent needs to know, verified before it is trusted."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import gitutil, handoff
+from .checks import CheckResult, run_check
+from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, Check, Config
+from .evidence import load_evidence, local_commands, summary
+from .goals import GoalDiff, checks_trusted, diff_goals
+from .record import capture, changed_since, load_status, uncommitted_changes, work_changes
+from .session import attribution, label, list_records
+
+GOALS_MAX_LINES = 60
+SECTION_MAX_LINES = 40
+LIST_MAX = 10
+RECENT_SESSIONS = 3
+
+PROTOCOL = [
+    "Don't trust claims this brief does not confirm. Progress is what the checks show; a dead end is only as "
+    "good as its evidence.",
+    "Back claims with evidence: run commands whose result matters as `shiftnote run -- <command>` (with hooks, "
+    "shell commands are recorded automatically) and cite the evidence ID in HANDOFF.md.",
+    "Record as you go in HANDOFF.md: decisions (who decided, the user or you, and why), rejected options, dead "
+    "ends with evidence, findings, blockers and next steps. shiftnote attributes each entry to your session.",
+    "GOALS.md and .shiftnote/ are not yours to edit. If a goal looks wrong, add a goal change proposal and tell "
+    "the user. Never weaken a test or check to make it pass.",
+    "Before you stop: update HANDOFF.md, then run `shiftnote save`.",
+]
+
+# (section, heading, how many of the latest entries to show; 0 = all)
+HANDOFF_VIEW = (
+    ("blockers", "Blockers", 0),
+    ("next", "Next steps", 0),
+    ("proposals", "Goal change proposals", 0),
+    ("rejected", "Rejected (don't redo these without a new reason)", 10),
+    ("dead_ends", "Dead ends (check the evidence before retrying)", 8),
+    ("decisions", "Decisions", 5),
+    ("findings", "Findings", 5),
+)
+
+
+@dataclass
+class CheckRow:
+    check: Check
+    saved: dict | None  # this check's entry in status.json, if it is comparable
+    now: CheckResult | None  # None when not re-run
+    verdict: str
+
+    @property
+    def alarming(self) -> bool:
+        return self.verdict in ("contradicted", "regressed")
+
+    def describe(self, code_changed: bool | None) -> str:
+        before = self.saved.get("status") if self.saved else None
+        now = self.now.describe() if self.now else None
+        return {
+            "confirmed": "confirmed: passed at last save and passes now",
+            "contradicted": "CONTRADICTED: passed at last save, fails now on the same code "
+            "(the save was wrong, the check is flaky, or this environment differs)",
+            "regressed": "REGRESSED: passed at last save, fails now" + ("; code changed since" if code_changed else ""),
+            "fixed": f"fixed since last save: was {before}, passes now",
+            "still-failing": f"still failing: {before} at last save, {now} now",
+            "new-pass": "passes now (no earlier record to compare)",
+            "new-fail": f"{now} now (no earlier record to compare)",
+            "not-rerun": f"not re-run here; last save: {before or 'no record'}",
+        }[self.verdict]
+
+
+def compare(check: Check, saved: dict | None, now: CheckResult | None, code_changed: bool | None) -> str:
+    before = saved.get("status") if saved else None
+    if now is None:
+        return "not-rerun"
+    if before is None:
+        return "new-pass" if now.passed else "new-fail"
+    if before == "pass":
+        if now.passed:
+            return "confirmed"
+        return "contradicted" if code_changed is False else "regressed"
+    return "fixed" if now.passed else "still-failing"
+
+
+def _short(sha: str | None) -> str:
+    return sha[:7] if sha else "none"
+
+
+def _names(paths: list[str]) -> str:
+    shown = ", ".join(paths[:LIST_MAX])
+    return shown + (f" (+{len(paths) - LIST_MAX} more)" if len(paths) > LIST_MAX else "")
+
+
+def _first_line(entry: str, width: int = 120) -> str:
+    line = handoff.normalize(entry.splitlines()[0])
+    return line if len(line) <= width else line[: width - 3] + "..."
+
+
+def _goal_attention(diff: GoalDiff, root: Path) -> list[str]:
+    items = []
+    if diff.unreadable_record:
+        items.append(
+            ".shiftnote/approved.json is unreadable, so the goal layer cannot be verified. Ask the user to "
+            "re-approve with `shiftnote approve`."
+        )
+    elif not diff.approved and (root / GOALS_PATH).is_file():
+        items.append(
+            "The goals have never been approved by a human. Ask the user to review GOALS.md and "
+            ".shiftnote/config.toml, then run `shiftnote approve` in a terminal."
+        )
+    if diff.lowered:
+        items.append(
+            f"Goal layer changed without human approval: {_names(diff.lowered)}. Checks may pass only "
+            "because of this. Don't build on these changes; ask the user to review them."
+        )
+    if diff.approved and diff.added:
+        items.append(f"New goal-layer files not yet approved: {_names(diff.added)}.")
+    return items
+
+
+def _session_line(record: dict) -> str:
+    added = (record.get("handoff") or {}).get("added") or {}
+    parts = [f"{len(record.get('commits') or [])} commit(s)"]
+    parts += [f"+{len(v)} {handoff.TITLES[k].lower()}" for k, v in added.items() if v]
+    removed = sum(len(v) for v in ((record.get("handoff") or {}).get("removed") or {}).values())
+    if removed:
+        parts.append(f"-{removed} handoff entries")
+    checks = record.get("checks") or {}
+    if checks:
+        parts.append("checks: " + ", ".join(f"{k} {v}" for k, v in checks.items()))
+    when = str(record.get("started_at", ""))[:16].replace("T", " ")
+    return f"- {when} · {label(record)} · " + " · ".join(parts)
+
+
+def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | None = None) -> str:
+    state = capture(root)
+    goal_diff = diff_goals(root, cfg) if cfg.lock_goals else None
+    untrusted = goal_diff is not None and not checks_trusted(cfg, goal_diff)
+    run = run and not untrusted
+    status = load_status(root)
+    since = changed_since(root, status, state)
+    code_changed = None if since is None else bool(since)
+
+    saved_checks = (status or {}).get("checks") or {}
+    rows: list[CheckRow] = []
+    for check in cfg.checks:
+        saved = saved_checks.get(check.name)
+        if saved is not None and saved.get("run") != check.run:
+            saved = None  # the command changed: the old result says nothing about this one
+        now = run_check(root, check) if run and "brief" in check.when else None
+        rows.append(CheckRow(check, saved, now, compare(check, saved, now, code_changed)))
+
+    attention = _goal_attention(goal_diff, root) if goal_diff else []
+    if untrusted:
+        attention.append(
+            f"Checks were not run: {CONFIG_PATH} changed without human approval, so its commands are "
+            "not trusted to run automatically."
+        )
+    commit = (status or {}).get("commit")
+    committed: list[str] = []
+    changes_section: list[str] = []
+    if status is None:
+        attention.append("No earlier save to verify against: the check results below are the first baseline.")
+    elif commit and not gitutil.has_object(root, commit):
+        attention.append(
+            f"The last save refers to commit {_short(commit)}, which is not in this clone's history "
+            "(rebased, or not fetched), so results cannot be tied to code."
+        )
+    elif commit and state.head:
+        committed = work_changes(root, commit, state.head)
+        count = gitutil.count_commits(root, commit, state.head)
+        if count:
+            stat = gitutil.shortstat(root, commit, state.head, BOOKKEEPING)
+            changes_section.append(f"- {count} commit(s) since {_short(commit)}" + (f": {stat}" if stat else ""))
+            changes_section += [f"  - {line}" for line in gitutil.log_oneline(root, commit, state.head, LIST_MAX)]
+    if committed:
+        attention.append(
+            f"Work was committed after the last save and never saved ({len(committed)} file(s)). "
+            "Whoever made it did not run `shiftnote save`, so nothing about it is verified."
+        )
+    if status and status.get("dirty"):
+        attention.append("The last save was taken with uncommitted changes, so its results may not match any commit.")
+    for row in rows:
+        if row.alarming:
+            attention.append(f"Check `{row.check.name}` {row.describe(code_changed)}.")
+    uncommitted = uncommitted_changes(root, state)
+    if uncommitted:
+        changes_section.append(f"- Uncommitted changes: {_names(uncommitted)}")
+
+    # The handoff, with who wrote each entry and what backs it.
+    text = handoff.read(root)
+    sections = handoff.parse_sections(text)
+    authors = attribution(root)
+    pool = {c.get("id"): c for c in local_commands(root)}
+
+    def lookup(eid: str) -> tuple[dict | None, bool]:
+        rec = load_evidence(root, eid)
+        return (rec, True) if rec else (pool.get(eid), False)
+
+    dead_ends = handoff.entries(sections.get("dead_ends", ""))
+    unbacked = [e for e in dead_ends if not handoff.cited(e)]
+    if unbacked:
+        attention.append(
+            f"{len(unbacked)} of {len(dead_ends)} dead end(s) cite no evidence. Treat them as "
+            "unverified claims and re-check before relying on them."
+        )
+    missing = [eid for eid in handoff.cited(text) if lookup(eid)[0] is None]
+    if missing:
+        attention.append(f"HANDOFF.md cites evidence that does not exist: {', '.join(missing)}.")
+    current_key = (session or {}).get("key")
+    previous = [r for r in list_records(root) if r.get("key") != current_key]
+    if previous:
+        removed = [e for v in ((previous[0].get("handoff") or {}).get("removed") or {}).values() for e in v]
+        if removed:
+            shown = "; ".join(_first_line(e, 80) for e in removed[:3])
+            attention.append(
+                f"The last session ({label(previous[0])}) removed {len(removed)} HANDOFF.md "
+                f"entr{'y' if len(removed) == 1 else 'ies'}: {shown}. Make sure they were not still "
+                "needed."
+            )
+    if sections.get("proposals"):
+        attention.append("HANDOFF.md has goal change proposals waiting for the user. Raise them.")
+
+    out: list[str] = ["# shiftnote brief", "", "## Needs attention"]
+    out += [f"- {item}" for item in attention] or ["- Nothing unusual: the checks agree with the last save."]
+
+    out += ["", _goals_heading(goal_diff)]
+    goals_path = root / GOALS_PATH
+    if goals_path.is_file():
+        out.append(handoff.clip(handoff.strip_comments(goals_path.read_text(encoding="utf-8")), GOALS_MAX_LINES))
+    else:
+        out.append("(no GOALS.md)")
+
+    saved_at = f"{_short(commit)} at {status.get('saved_at')}" if status else "none"
+    out += ["", f"## Checks (last save: {saved_at})"]
+    if not rows:
+        out.append("(no checks defined in .shiftnote/config.toml)")
+    for row in rows:
+        out.append(f"- `{row.check.name}`: {row.describe(code_changed)}")
+        if row.now and not row.now.passed and row.now.output_tail:
+            out += ["  ```", *[f"  {line}" for line in row.now.output_tail.splitlines()], "  ```"]
+
+    if changes_section:
+        out += ["", "## Since last save" if status else "## Work tree", *changes_section]
+
+    if previous:
+        out += ["", "## Recent sessions (`shiftnote review` for details)"]
+        out += [_session_line(r) for r in previous[:RECENT_SESSIONS]]
+
+    out += ["", "## Handoff (HANDOFF.md)"]
+    if not (root / HANDOFF_PATH).is_file():
+        out.append("(no HANDOFF.md)")
+    elif not sections:
+        out.append(handoff.clip(handoff.strip_comments(text), SECTION_MAX_LINES) or "(empty)")
+    else:
+        for key, title, keep in HANDOFF_VIEW:
+            items = handoff.entries(sections.get(key, ""))
+            body = sections.get(key, "")
+            if not items:
+                out += [f"### {title}", handoff.clip(body, SECTION_MAX_LINES) if body else "(none)"]
+                continue
+            shown = items[-keep:] if keep else items
+            note = f" (latest {len(shown)} of {len(items)})" if len(shown) < len(items) else ""
+            out.append(f"### {title}{note}")
+            for entry in shown:
+                out.append(entry)
+                out += _entry_meta(entry, key, authors, lookup)
+
+    out += ["", "## Protocol", *[f"- {line}" for line in PROTOCOL]]
+    return "\n".join(out) + "\n"
+
+
+def _entry_meta(entry: str, key: str, authors: dict, lookup) -> list[str]:
+    meta = []
+    record = authors.get(handoff.normalize(entry))
+    if record:
+        meta.append(f"  [by {label(record)}, {str(record.get('started_at', ''))[:10]}]")
+    ids = handoff.cited(entry)
+    for eid in ids:
+        rec, saved = lookup(eid)
+        if rec is None:
+            meta.append(f"  [{eid}: MISSING]")
+        else:
+            meta.append(f"  [{eid}: {summary(rec)}{'' if saved else ' (local only until the next save)'}]")
+    if key == "dead_ends" and not ids:
+        meta.append("  [no evidence]")
+    return meta
+
+
+def _goals_heading(diff: GoalDiff | None) -> str:
+    if diff is None:
+        return "## Goals (GOALS.md)"
+    if diff.approved and diff.clean:
+        return f"## Goals (GOALS.md, approved {diff.approved_at} by {diff.approved_by})"
+    if diff.approved:
+        return "## Goals (GOALS.md, CHANGED since the last approval)"
+    return "## Goals (GOALS.md, not yet approved)"

@@ -1,0 +1,174 @@
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from conftest import append_handoff, commit_all, unlock_goals, venv_bin, write
+
+from shiftnote.brief import build_brief
+from shiftnote.config import load_config
+from shiftnote.evidence import is_trivial, load_evidence, promote_cited, record_command
+from shiftnote.hooks import handle
+from shiftnote.review import build_review
+from shiftnote.session import Identity, current_session, start_session, write_record
+from shiftnote.util import redact
+
+
+def shiftnote(repo, *args, env_extra=None):
+    env = {**os.environ, "PATH": venv_bin() + os.pathsep + os.environ.get("PATH", ""), **(env_extra or {})}
+    return subprocess.run([sys.executable, "-m", "shiftnote", *args], cwd=repo, capture_output=True, text=True,
+                          env=env, stdin=subprocess.DEVNULL)  # fmt: skip
+
+
+def add_dead_end(repo, line):
+    path = repo / "HANDOFF.md"
+    path.write_text(path.read_text().replace("## Dead ends\n", f"## Dead ends\n\n- {line}\n", 1))
+
+
+def evidence_id(stderr):
+    return stderr.split("recorded evidence ")[1].split(" ")[0]
+
+
+# --- shiftnote run / rerun ---------------------------------------------------------------
+
+
+def test_run_records_evidence_and_keeps_the_exit_code(repo):
+    proc = shiftnote(repo, "run", "--agent", "cursor", "--model", "gpt-5.2", "--", "sh", "-c", "echo slow; exit 3")
+    assert proc.returncode == 3 and "slow" in proc.stdout
+    rec = load_evidence(repo, evidence_id(proc.stderr))
+    assert rec["exit_code"] == 3 and rec["output_tail"] == "slow"
+    assert (rec["agent"], rec["model"]) == ("cursor", "gpt-5.2")
+    assert rec["dirty"] is False and "patch" not in rec
+
+
+def test_run_on_uncommitted_changes_keeps_a_patch(repo):
+    write(repo, "src.txt", "experiment\n")
+    proc = shiftnote(repo, "run", "grep -q experiment src.txt")
+    rec = load_evidence(repo, evidence_id(proc.stderr))
+    assert rec["dirty"] is True and rec["changed_files"] == ["src.txt"]
+    patch = (repo / rec["patch"]).read_text()
+    assert "+experiment" in patch
+
+    # The experiment is reverted; rerunning shows the result no longer holds on this code.
+    write(repo, "src.txt", "v1\n")
+    rerun = shiftnote(repo, "rerun", rec["id"])
+    assert rerun.returncode == 1
+    assert "DIFFERENT" in rerun.stderr and "git apply" in rerun.stderr
+
+
+def test_rerun_confirms_on_the_same_code(repo):
+    proc = shiftnote(repo, "run", "--", "test", "-f", "ok")
+    rerun = shiftnote(repo, "rerun", evidence_id(proc.stderr))
+    assert rerun.returncode == 0
+    assert "(same)" in rerun.stderr and "the same as when" in rerun.stderr
+
+
+def test_rerun_unknown_id(repo):
+    assert shiftnote(repo, "rerun", "ev-000000").returncode == 2
+
+
+# --- automatic records -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "trivial"),
+    [
+        ("ls -la", True),
+        ("cat a | grep b", True),
+        ("git status && git diff", True),
+        ("cd src && ls", True),
+        ("shiftnote brief", True),
+        ("pytest -q", False),
+        ("cd src && pytest", False),
+        ("FOO=1 python bench.py", False),
+        ("sed -i s/a/b/ f.txt", False),
+        ("git commit -m x", False),
+        ("npm test | tail -5", False),
+    ],
+)
+def test_trivial_commands(command, trivial):
+    assert is_trivial(command) is trivial
+
+
+def test_secrets_are_redacted():
+    text = redact("export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuv and token: ghp_" + "a" * 30)
+    assert "abcdefghij" not in text and "aaaaaaaa" not in text and "[redacted]" in text
+
+
+def test_only_cited_commands_are_kept(repo):
+    cur = current_session(repo, Identity("claude-code", "s1", "claude-opus-5-5"))
+    kept = record_command(repo, cur, command="python bench.py", exit_code=1, output="1.2s", source="test")
+    dropped = record_command(repo, cur, command="pytest -q", exit_code=0, output="ok", source="test")
+    add_dead_end(repo, f"bcrypt 14 too slow [{kept['id']}]")
+    assert promote_cited(repo) == [kept["id"]]
+    assert load_evidence(repo, kept["id"])["model"] == "claude-opus-5-5"
+    assert load_evidence(repo, dropped["id"]) is None
+
+
+# --- attribution and review --------------------------------------------------------------
+
+
+def session_turn(repo, agent, sid, model, handoff_line, *, commit_msg="work"):
+    handle(agent, "session-start", {"cwd": str(repo), "session_id": sid, "model": model})
+    write(repo, "src.txt", f"{sid}\n")
+    append_handoff(repo, handoff_line)
+    commit_all(repo, commit_msg)
+    handle(agent, "stop", {"cwd": str(repo), "session_id": sid, "model": model})
+
+
+def test_entries_are_attributed_to_the_session_that_wrote_them(repo):
+    unlock_goals(repo)
+    session_turn(repo, "claude-code", "aaaa1111", "claude-opus-5-5", "user decided: no Redis")
+    session_turn(repo, "codex", "bbbb2222", "gpt-5.2-codex", "add rate limiting")
+    text = build_brief(repo, load_config(repo))
+    assert "- add rate limiting\n  [by codex (gpt-5.2-codex)" in text
+    assert "- user decided: no Redis\n  [by claude-code (claude-opus-5-5)" in text
+    assert "## Recent sessions" in text and "codex (gpt-5.2-codex) · 1 commit(s)" in text
+
+
+def test_brief_flags_unbacked_dead_ends_and_missing_evidence(repo):
+    add_dead_end(repo, "Tried caching; races.")
+    add_dead_end(repo, "Tried sharding [ev-abcdef]")
+    text = build_brief(repo, load_config(repo))
+    assert "1 of 2 dead end(s) cite no evidence" in text
+    assert "cites evidence that does not exist: ev-abcdef" in text
+    assert "- Tried caching; races.\n  [no evidence]" in text
+
+
+def test_brief_flags_removed_entries(repo):
+    unlock_goals(repo)
+    add_dead_end(repo, "Tried caching; races.")
+    commit_all(repo, "note")
+    cur = start_session(repo, Identity("codex", "cccc3333", "gpt-5.2"))
+    path = repo / "HANDOFF.md"
+    path.write_text(path.read_text().replace("- Tried caching; races.\n", ""))
+    write_record(repo, cur)
+    text = build_brief(repo, load_config(repo))
+    assert "The last session (codex (gpt-5.2)) removed 1 HANDOFF.md entry: Tried caching; races." in text
+
+
+def test_review_lists_who_did_what(repo):
+    unlock_goals(repo)
+    session_turn(repo, "claude-code", "aaaa1111", "claude-opus-5-5", "user decided: no Redis", commit_msg="Add cache")
+    handle("codex", "session-start", {"cwd": str(repo), "session_id": "bbbb2222", "model": "gpt-5.2-codex"})
+    add_dead_end(repo, "Tried sharding, no gain")
+    commit_all(repo, "Shard")
+    handle("codex", "stop", {"cwd": str(repo), "session_id": "bbbb2222", "model": "gpt-5.2-codex"})
+    review = build_review(repo)
+    assert review.index("codex (gpt-5.2-codex)") < review.index("claude-code (claude-opus-5-5)")  # newest first
+    assert "Add cache" in review and "- user decided: no Redis" in review
+    assert "Dead end without evidence: Tried sharding, no gain" in review
+    assert json.loads(next((repo / ".shiftnote/sessions").glob("*codex*.json")).read_text())["agent"] == "codex"
+
+
+def test_no_patch_before_the_first_commit(tmp_path):
+    from conftest import git
+
+    from shiftnote import scaffold
+
+    git(tmp_path, "init", "-q")
+    scaffold.init(tmp_path)
+    proc = shiftnote(tmp_path, "run", "true")
+    rec = load_evidence(tmp_path, evidence_id(proc.stderr))
+    assert "patch" not in rec and "no commit yet" in rec["patch_skipped"]

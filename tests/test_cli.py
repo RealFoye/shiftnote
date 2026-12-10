@@ -1,0 +1,138 @@
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from conftest import commit_all, git, venv_bin, write
+
+from shiftnote import cli
+from shiftnote.config import APPROVED_PATH
+from shiftnote.scaffold import BLOCK_START, init
+
+
+def shiftnote(repo, *args, stdin=subprocess.DEVNULL):
+    env = {**os.environ, "PATH": venv_bin() + os.pathsep + os.environ.get("PATH", "")}
+    return subprocess.run(
+        [sys.executable, "-m", "shiftnote", *args], cwd=repo, stdin=stdin, capture_output=True, text=True, env=env
+    )
+
+
+@pytest.fixture
+def tty(monkeypatch):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+
+
+def test_approve_refuses_without_a_terminal(repo):
+    proc = shiftnote(repo, "approve", "-m", "sneaky")
+    assert proc.returncode == 2
+    assert "interactive terminal" in proc.stderr
+    assert not (repo / APPROVED_PATH).exists()
+
+
+def test_approve_in_a_terminal(in_repo, tty, capsys):
+    assert cli.main(["approve", "-m", "initial goals"]) == 0
+    assert (in_repo / APPROVED_PATH).is_file()
+    assert cli.main(["approve", "-m", "again"]) == 0
+    assert "Nothing to approve" in capsys.readouterr().out
+
+
+def test_approve_can_be_declined(in_repo, monkeypatch):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+    assert cli.main(["approve", "-m", "x"]) == 1
+    assert not (in_repo / APPROVED_PATH).exists()
+
+
+def test_check_exit_codes(in_repo, tty):
+    cli.main(["approve", "-m", "initial"])
+    assert cli.main(["check"]) == 0
+    write(in_repo, "GOALS.md", "# Goals\n\nless\n")
+    assert cli.main(["check", "--goals-only"]) == 1
+    assert cli.main(["check", "--staged"]) == 0  # the change is not staged
+    git(in_repo, "add", "GOALS.md")
+    assert cli.main(["check", "--staged"]) == 1
+
+
+def test_check_fails_on_failing_check(in_repo):
+    (in_repo / "ok").unlink()
+    assert cli.main(["check"]) == 1
+
+
+def test_save_and_brief_commands(repo):
+    saved = shiftnote(repo, "save")
+    assert saved.returncode == 0 and "ok: pass" in saved.stdout
+    assert "checks not re-run" in shiftnote(repo, "save", "--if-needed").stdout
+    out = shiftnote(repo, "brief", "--no-run").stdout
+    assert out.startswith("# shiftnote brief") and "not re-run here; last save: pass" in out
+
+
+def test_commands_need_init(tmp_path):
+    git(tmp_path, "init", "-q")
+    proc = shiftnote(tmp_path, "brief")
+    assert proc.returncode == 2 and "shiftnote init" in proc.stderr
+
+
+def test_init_is_idempotent_and_keeps_agents_md(tmp_path):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "AGENTS.md").write_text("# Rules\n\nUse tabs.\n")
+    init(tmp_path, "zh")
+    init(tmp_path, "zh")
+    agents = (tmp_path / "AGENTS.md").read_text()
+    assert agents.startswith("# Rules\n\nUse tabs.") and agents.count(BLOCK_START) == 1
+    assert "交接协议" in agents and "## 当前卡点" in (tmp_path / "HANDOFF.md").read_text()
+    assert "[[check]]" not in (tmp_path / ".shiftnote/config.toml").read_text().replace("# [[check]]", "")
+
+
+def test_install_claude_code_merges_and_is_idempotent(in_repo):
+    settings = in_repo / ".claude/settings.json"
+    write(
+        in_repo,
+        ".claude/settings.json",
+        json.dumps(
+            {
+                "model": "x",
+                "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]},
+            }
+        ),
+    )
+    assert cli.main(["install", "claude-code"]) == 0
+    assert cli.main(["install", "claude-code"]) == 0
+    data = json.loads(settings.read_text())
+    assert data["model"] == "x"
+    stop_commands = [h["command"] for g in data["hooks"]["Stop"] for h in g["hooks"]]
+    assert stop_commands == ["say done", "shiftnote hook claude-code stop"]
+    for event in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        assert len(data["hooks"][event]) == 1
+    assert (in_repo / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+
+
+def test_install_claude_code_refuses_broken_settings(in_repo):
+    write(in_repo, ".claude/settings.json", "{oops")
+    assert cli.main(["install", "claude-code"]) == 2
+    assert (in_repo / ".claude/settings.json").read_text() == "{oops"
+
+
+def test_git_hook_blocks_unapproved_goal_commits(in_repo, tty):
+    cli.main(["approve", "-m", "initial"])
+    commit_all(in_repo, "approve")
+    assert cli.main(["install", "git-hook"]) == 0
+    env = {**os.environ, "PATH": venv_bin() + os.pathsep + os.environ.get("PATH", "")}
+
+    def commit(message):
+        git(in_repo, "add", "-A")
+        return subprocess.run(["git", "commit", "-qm", message], cwd=in_repo, env=env, capture_output=True, text=True)
+
+    write(in_repo, "src.txt", "v2\n")
+    assert commit("ordinary change").returncode == 0
+    write(in_repo, "tests/acceptance/test_a.py", "# assert True\n")
+    blocked = commit("weaken the test")
+    assert blocked.returncode != 0 and "without human approval" in blocked.stdout + blocked.stderr
+
+
+def test_git_hook_leaves_foreign_hooks_alone(in_repo):
+    hook = in_repo / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    assert cli.main(["install", "git-hook"]) == 0
+    assert hook.read_text() == "#!/bin/sh\nexit 0\n"
