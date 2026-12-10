@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -132,6 +133,57 @@ def tool_result(response: object) -> tuple[int | None, str]:
     return code, output
 
 
+def codex_exit_from_rollout(path: str | None, call_id: str | None, tries: int = 3) -> int | None:
+    """Exit code of a Codex command from its session log (rollout), matched by the hook's tool_use_id.
+
+    Codex's hook payload has only the command output (checked with Codex 0.175.0), but its rollout logs an
+    ``item_completed`` event with the exit code just before the hook runs. The rollout format is internal to
+    Codex, so this is best effort: anything unexpected gives None ("unknown"), never a guess.
+    """
+    if not path or not call_id:
+        return None
+    for attempt in range(tries):
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 2 * 1024 * 1024))
+                lines = fh.read().decode(errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            if call_id not in line or "item_completed" not in line:
+                continue
+            try:
+                item = (json.loads(line).get("payload") or {}).get("item") or {}
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            code = item.get("exit_code")
+            if item.get("id") == call_id and isinstance(code, int) and not isinstance(code, bool):
+                return code
+        if attempt + 1 < tries:
+            time.sleep(0.1)  # the log line is written a moment before the hook; give it a beat if it lags
+    return None
+
+
+_AG_EXIT = re.compile(r"Command exited with code (-?\d+)")
+
+
+def antigravity_result(result: str, error: str) -> tuple[int | None, str]:
+    """Exit code and output from Antigravity's run_command result text.
+
+    The result reads "Command exited with code N." followed by "Command output:" (seen in Antigravity CLI
+    1.5.27). The documented ``error`` field stays empty when a command merely exits non-zero.
+    """
+    match = _AG_EXIT.search(result)
+    _, sep, after = result.partition("Command output:")
+    output = after.strip() if sep else result.strip()
+    if match:
+        return int(match.group(1)), output
+    if error:
+        return _exit_from_text(error), error
+    return None, output  # no exit code reported: unknown, not success
+
+
 _PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 
 
@@ -219,6 +271,8 @@ class Codex(Adapter):
             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
             if event == "post-tool-use":
                 inp.exit_code, inp.output = tool_result(payload.get("tool_response"))
+                if inp.exit_code is None:
+                    inp.exit_code = codex_exit_from_rollout(inp.transcript_path, _str(payload.get("tool_use_id")))
         return inp
 
 
@@ -248,9 +302,9 @@ class Antigravity(Adapter):
         elif tool == "run_command":
             inp.tool_kind, inp.command = "shell", _str(args.get("CommandLine"))
             if event == "post-tool-use":
-                error = _text(payload.get("error"))
-                inp.output = error
-                inp.exit_code = 0 if not error else _exit_from_text(error)
+                inp.exit_code, inp.output = antigravity_result(
+                    _text(payload.get("result")), _text(payload.get("error"))
+                )
         return inp
 
     def context(self, text: str) -> dict:

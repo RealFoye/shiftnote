@@ -94,7 +94,8 @@ def stop_message(root: Path, cur: dict, why: str, *, optional: bool) -> str:
         lines += ["", "Commands recorded in this session (cite the ones that back an entry):"]
         for c in recent:
             code = "?" if c.get("exit_code") is None else c["exit_code"]
-            lines.append(f"- {c['id']}  exit {code}  {c.get('command', '')[:160]}")
+            first, *rest = (c.get("command") or "").strip().splitlines() or [""]
+            lines.append(f"- {c['id']}  exit {code}  {first[:120]}" + (" ..." if rest or len(first) > 120 else ""))
     return "\n".join(lines)
 
 

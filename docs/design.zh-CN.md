@@ -78,7 +78,7 @@
 | 模型名 | SessionStart 偶尔给，否则从会话记录读 | 每个 hook 都有 `model` | 每个 hook 都有 `modelName` |
 | 开工注入简报 | `additionalContext` | `additionalContext` | `injectSteps` |
 | 拦截编辑 | PreToolUse 拒绝 | PreToolUse 拒绝（`apply_patch`） | 暂不接：放行的语义没核实，怕误改权限 |
-| 命令记录 | PostToolUse + PostToolUseFailure（`Exit code N`） | PostToolUse（非零也触发，退出码从输出里解析） | PostToolUse（只有 `error`，没有输出） |
+| 命令记录 | PostToolUse + PostToolUseFailure（`Exit code N`） | PostToolUse（非零也触发）。0.175.0 的 hook 只给输出，退出码按 `tool_use_id` 去会话日志里的 `item_completed` 查 | PostToolUse。退出码和输出在文档没写的 `result` 字段里（"Command exited with code N."），`error` 只在工具调用本身出错时才有 |
 | 收工提醒 | Stop，`decision: block` | Stop，`decision: block` | Stop，`decision: continue`，防循环看 `continuationActive` |
 
 其他工具（Cursor 等）读 AGENTS.md，按协议手动执行 `brief --agent X --model Y`、`run`、`save`。漏做的，下次 brief 会发现。

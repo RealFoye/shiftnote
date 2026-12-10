@@ -113,7 +113,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | 开工简报 | 有 | 有 | 有 |
-| 记录 shell 命令 | 有，带退出码 | 有，退出码从输出里解析 | 有，只有退出状态，没有输出 |
+| 记录 shell 命令 | 有，带退出码 | 有；hook 只给输出，退出码去 Codex 的会话日志里查（尽力而为） | 有，带退出码和输出 |
 | 模型名 | 来自 SessionStart 或会话记录 | 每个 hook 都带 | 每个 hook 都带 |
 | 收工提醒 | 有 | 有 | 有 |
 | 禁止编辑 `.shiftnote/`（锁定时也包括目标文件） | 有 | 有（`apply_patch`） | 暂无 |

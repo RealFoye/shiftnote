@@ -124,7 +124,7 @@ Checked against each agent's hook documentation, then run for real with all thre
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Brief at session start | yes | yes | yes |
-| Shell commands recorded | yes, with exit codes | yes; exit code parsed from the output | yes; exit status only, no output |
+| Shell commands recorded | yes, with exit codes | yes; the hook gives only output, so the exit code is looked up in Codex's session log (best effort) | yes, with exit codes and output |
 | Model name | from SessionStart or the transcript | in every hook | in every hook |
 | Handoff reminder before stopping | yes | yes | yes |
 | Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
