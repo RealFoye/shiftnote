@@ -8,7 +8,7 @@ from shiftnote.evidence import local_commands
 from shiftnote.goals import approve
 from shiftnote.hooks import handle, run_hook
 from shiftnote.record import load_status, save
-from shiftnote.session import load_current
+from shiftnote.session import all_states
 
 SID = "11111111-2222-3333-4444-555555555555"
 
@@ -119,7 +119,7 @@ def test_commit_without_handoff_is_blocked(repo):
     commit_all(repo, "feature")
     result = claude(repo, "stop")
     assert blocked(result)
-    assert "HANDOFF.md has not been updated" in result["reason"]
+    assert "this session has not updated HANDOFF.md" in result["reason"]
     assert "by whom (the user or you)" in result["reason"]
 
 
@@ -200,7 +200,7 @@ def test_turn_reminder_catches_talk_only_sessions(repo):
     assert claude(repo, "stop") is None  # the counter starts over after a reminder
     append_handoff(repo, "user decided: no Redis")
     assert claude(repo, "stop") is None
-    assert load_current(repo)["turns_since_handoff"] == 0
+    assert all_states(repo)[0]["turns_since_handoff"] == 0
 
 
 def test_first_stop_uses_the_session_start(repo):

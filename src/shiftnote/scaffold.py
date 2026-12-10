@@ -129,7 +129,8 @@ This project keeps its working memory in the repo, so any agent or model can pic
 stopped, and a human can review who did what.
 
 - **Before you start:** run `shiftnote brief` and read it. Don't trust earlier claims the brief doesn't \
-confirm. Without shiftnote hooks, say who you are: `shiftnote brief --agent <tool> --model <model>`.
+confirm. It also says whether hooks are recording your session; if not, say who you are: \
+`shiftnote brief --agent <tool> --model <model>`.
 - **Back claims with evidence:** run commands whose result matters (tests, benchmarks, reproductions) as \
 `shiftnote run -- <command>`. It records the exit code, the output and the code it ran on, and prints an \
 evidence ID. With hooks installed, shell commands are also recorded automatically.
@@ -146,8 +147,8 @@ add a proposal under "Goal change proposals" and tell the user. Never weaken a t
 
 这个项目的工作记忆存在仓库里：任何 agent、任何模型都能接着上一个往下做，人也能审阅谁做了什么。
 
-- **开工前**：运行 `shiftnote brief` 并读完。brief 没有确认的说法，不要相信。没装 shiftnote hook 的工具，\
-要报上自己是谁：`shiftnote brief --agent <工具> --model <模型>`。
+- **开工前**：运行 `shiftnote brief` 并读完。brief 没有确认的说法，不要相信。brief 会说明 hook 有没有在记录这次\
+会话；没有的话，要报上自己是谁：`shiftnote brief --agent <工具> --model <模型>`。
 - **用证据说话**：结果重要的命令（测试、性能测量、复现问题）用 `shiftnote run -- <命令>` 来跑。它会记下退出码、\
 输出和当时的代码，并给出证据 ID。装了 hook 的话，shell 命令也会自动记录。
 - **边做边写 `HANDOFF.md`**：决策（谁拍板的，用户还是你，为什么）、否决的方案（谁否的，为什么）、踩坑（什么\

@@ -11,7 +11,7 @@ from shiftnote.config import load_config
 from shiftnote.evidence import is_trivial, load_evidence, promote_cited, record_command
 from shiftnote.hooks import handle
 from shiftnote.review import build_review
-from shiftnote.session import Identity, current_session, start_session, write_record
+from shiftnote.session import Identity, all_states, current_session, observe, start_session, write_record
 from shiftnote.util import redact
 
 
@@ -85,6 +85,11 @@ def test_rerun_unknown_id(repo):
         ("sed -i s/a/b/ f.txt", False),
         ("git commit -m x", False),
         ("npm test | tail -5", False),
+        ("rg -n 'def |agent|worktree' src", True),
+        ("sed -n '1,230p' tests/x.py && rg -n 'a|b' src", True),
+        ("echo 'x' > out.txt && python -c 'print(1)'", False),
+        ("pytest -q 'tests/a b.py'", False),
+        ("unbalanced 'quote", False),
     ],
 )
 def test_trivial_commands(command, trivial):
@@ -143,6 +148,7 @@ def test_brief_flags_removed_entries(repo):
     cur = start_session(repo, Identity("codex", "cccc3333", "gpt-5.2"))
     path = repo / "HANDOFF.md"
     path.write_text(path.read_text().replace("- Tried caching; races.\n", ""))
+    observe(repo, cur)
     write_record(repo, cur)
     text = build_brief(repo, load_config(repo))
     assert "The last session (codex (gpt-5.2)) removed 1 HANDOFF.md entry: Tried caching; races." in text
@@ -201,3 +207,58 @@ def test_no_patch_before_the_first_commit(tmp_path):
     proc = shiftnote(tmp_path, "run", "true")
     rec = load_evidence(tmp_path, evidence_id(proc.stderr))
     assert "patch" not in rec and "no commit yet" in rec["patch_skipped"]
+
+
+def test_hook_models_win_over_self_reported_ones(repo):
+    unlock_goals(repo)
+    handle("codex", "session-start", {"cwd": str(repo), "session_id": "c1", "model": "gpt-6.2-sol"})
+    cur = current_session(repo, Identity("codex", None, "gpt-6"))  # e.g. `shiftnote save --agent codex --model gpt-6`
+    assert cur["models"] == ["gpt-6.2-sol"]
+    handle("codex", "post-tool-use", {"cwd": str(repo), "session_id": "c1", "model": "gpt-6.3-sol",
+                                      "tool_name": "Bash", "tool_input": {"command": "make test"},
+                                      "tool_response": '{"exit_code": 0, "output": "ok"}'})  # fmt: skip
+    from shiftnote.evidence import local_commands
+
+    assert local_commands(repo)[-1]["model"] == "gpt-6.3-sol"
+
+
+def test_brief_says_how_the_session_is_recorded(repo):
+    hooked = build_brief(repo, load_config(repo), session={"agent": "codex", "session_id": "c1", "models": ["gpt-6"]})
+    assert "recorded as codex (gpt-6) through shiftnote hooks" in hooked
+    unknown = build_brief(repo, load_config(repo), session={"agent": "unknown", "models": []})
+    assert "agent is unknown" in unknown
+
+
+def test_side_by_side_agents_keep_their_own_sessions_and_credit(repo):
+    unlock_goals(repo)
+
+    def ev(agent, sid, event, **extra):
+        return handle(agent, event, {"cwd": str(repo), "session_id": sid, **extra})
+
+    ev("claude-code", "cc1", "session-start", model="claude-opus-5-5")
+    ev("codex", "cx1", "session-start", model="gpt-6.2-sol")
+    append_handoff(repo, "codex: add rate limiting")
+    ev("codex", "cx1", "post-tool-use", model="gpt-6.2-sol", tool_name="Bash", tool_input={"command": "make test"},
+       tool_response='{"exit_code": 0, "output": "ok"}')  # fmt: skip
+    append_handoff(repo, "claude: cache tokens")
+    write(repo, "src.txt", "cc\n")
+    commit_all(repo, "Cache tokens")
+    ev("claude-code", "cc1", "stop", stop_hook_active=True)
+    ev("codex", "cx1", "stop", stop_hook_active=True)
+
+    states = {s["agent"]: s for s in all_states(repo)}
+    assert len(all_states(repo)) == 2  # no fragmenting into extra sessions
+    assert states["codex"]["handoff_added"] == {"next": ["- codex: add rate limiting"]}
+    assert states["claude-code"]["handoff_added"] == {"next": ["- claude: cache tokens"]}
+    assert [c["subject"] for c in states["claude-code"]["commits"]] == ["Cache tokens"]
+    assert states["codex"]["commits"] == []
+
+
+def test_edits_made_before_a_session_starts_are_credited_to_no_one(repo):
+    unlock_goals(repo)
+    handle("codex", "session-start", {"cwd": str(repo), "session_id": "cx1"})
+    handle("codex", "stop", {"cwd": str(repo), "session_id": "cx1", "stop_hook_active": True})
+    append_handoff(repo, "written by a human between sessions")
+    handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "cc1"})
+    handle("claude-code", "stop", {"cwd": str(repo), "session_id": "cc1", "stop_hook_active": True})
+    assert all(not s.get("handoff_added") for s in all_states(repo))

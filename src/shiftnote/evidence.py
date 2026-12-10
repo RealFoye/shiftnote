@@ -39,26 +39,34 @@ _READ_ONLY = {
 }  # fmt: skip
 _READ_ONLY_GIT = {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "ls-files", "config", "blame",
                   "describe", "shortlog", "reflog", "tag", "stash", "fetch"}  # fmt: skip
-_SEGMENTS = re.compile(r"\|\||&&|[|;&\n]")
+_SEPARATORS = {"&&", "||", "|", ";", "&", "|&", ";;"}
 
 
-def _first_words(segment: str) -> list[str]:
+def _segments(command: str) -> list[list[str]]:
+    """Words of each simple command in a shell line; operators inside quotes don't split."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
     try:
-        words = shlex.split(segment, posix=True)
-    except ValueError:
-        words = segment.split()
-    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):  # leading VAR=value assignments
-        words = words[1:]
-    return words
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes: judge the line as a whole
+        return [command.split()]
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token in _SEPARATORS:
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return [seg for seg in segments if seg]
 
 
 def is_trivial(command: str) -> bool:
     """True when every part of a shell command just reads or navigates."""
-    segments = [s.strip() for s in _SEGMENTS.split(command) if s.strip()]
+    segments = _segments(command)
     if not segments:
         return True
-    for segment in segments:
-        words = _first_words(segment)
+    for words in segments:
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):  # leading VAR=value assignments
+            words = words[1:]
         if not words:
             continue
         name = os.path.basename(words[0])
@@ -102,12 +110,21 @@ def _base(cur: dict, root: Path, *, command: str, exit_code: int | None, output:
 
 
 def record_command(
-    root: Path, cur: dict, *, command: str, exit_code: int | None, output: str, source: str
+    root: Path,
+    cur: dict,
+    *,
+    command: str,
+    exit_code: int | None,
+    output: str,
+    source: str,
+    model: str | None = None,
 ) -> dict | None:
     """Log a shell command an agent ran (machine-local). Returns None for read-only commands."""
     if not command.strip() or is_trivial(command):
         return None
     rec = _base(cur, root, command=command, exit_code=exit_code, output=output, source=source)
+    if model:
+        rec["model"] = model  # the model the agent reported with this very command
     path = root / COMMANDS_DIR / f"{cur['key']}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:

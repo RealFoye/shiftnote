@@ -221,7 +221,20 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
     if sections.get("proposals"):
         attention.append("HANDOFF.md has goal change proposals waiting for the user. Raise them.")
 
-    out: list[str] = ["# shiftnote brief", "", "## Needs attention"]
+    out: list[str] = ["# shiftnote brief", ""]
+    if session:
+        models = ", ".join(session.get("models") or []) or "model unknown"
+        who = f"{session.get('agent')} ({models})"
+        if session.get("session_id"):
+            out += [f"This session is recorded as {who} through shiftnote hooks. Shell commands are logged "
+                    "automatically; you don't need --agent or --model.", ""]  # fmt: skip
+        elif session.get("agent") in (None, "unknown"):
+            out += ["This session's agent is unknown. Run `shiftnote brief --agent <tool> --model <model>` so your "
+                    "work is attributed to you.", ""]  # fmt: skip
+        else:
+            out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
+                    "`shiftnote run -- <command>`.", ""]  # fmt: skip
+    out.append("## Needs attention")
     out += [f"- {item}" for item in attention] or ["- Nothing unusual: the checks agree with the last save."]
 
     out += ["", _goals_heading(goal_diff)]

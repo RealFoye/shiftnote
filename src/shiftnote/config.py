@@ -14,7 +14,6 @@ STATUS_PATH = f"{STATE_DIR}/status.json"
 EVIDENCE_DIR = f"{STATE_DIR}/evidence"
 SESSIONS_DIR = f"{STATE_DIR}/sessions"
 LOCAL_DIR = f"{STATE_DIR}/local"  # machine-local, git-ignored: the current session and raw command logs
-CURRENT_PATH = f"{LOCAL_DIR}/current.json"
 COMMANDS_DIR = f"{LOCAL_DIR}/commands"
 GOALS_PATH = "GOALS.md"
 HANDOFF_PATH = "HANDOFF.md"

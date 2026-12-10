@@ -29,8 +29,8 @@ def build_review(root: Path, *, agent: str | None = None, last: int | None = Non
         evidence_by_session.setdefault(rec.get("session") or "", []).append(rec)
 
     out.append(
-        f"{len(records)} session(s), newest first. Entries are attributed by comparing HANDOFF.md at the "
-        "start and end of each session; evidence is recorded by the tool, not written by the agent."
+        f"{len(records)} session(s), newest first. Handoff entries and commits are credited to the session whose "
+        "hooks first saw them; evidence is recorded by the tool, not written by the agent."
     )
     for record in records:
         start = str(record.get("started_at", ""))[:16].replace("T", " ")

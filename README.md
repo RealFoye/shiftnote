@@ -28,7 +28,7 @@ What the hooks do automatically:
 - **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious.
 - **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
 - **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them.
-- **Attribution:** comparing `HANDOFF.md` at the start and end of a session tells which entries that session added or removed. Agents never sign their own work. Git commits stay authored by you.
+- **Attribution:** whenever an agent's hook fires, the handoff entries and commits that appeared since any session last looked are credited to that session. Agents working side by side don't take each other's credit, and changes made before a session starts (say, by you) are credited to no one. Agents never sign their own work; git commits stay authored by you.
 
 ## What the next agent sees
 
@@ -117,7 +117,7 @@ shiftnote review --agent cursor --since 2026-12-01      # also works with custom
 
 ## Agent support
 
-Checked against each agent's hook documentation on 2026-12-10, and tested with simulated payloads. A full run inside each real agent is the next milestone.
+Checked against each agent's hook documentation, then run for real with all three on 2026-12-10. That first run found five problems, all fixed; a second round to confirm the fixes is next.
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
@@ -167,7 +167,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 Alpha (v0.2). Two things are still open:
 
-1. **Real agents.** It has not yet been run end to end inside real Claude Code, Codex and Antigravity sessions.
+1. **Real agents.** A first round inside real Claude Code, Codex and Antigravity sessions found and fixed five problems. A second round has to confirm the fixes.
 2. **Is it worth it?** We don't yet know whether it does better than a plain handoff file plus a line in `AGENTS.md` saying "run the tests first". A small experiment will measure:
    - how often handoff claims are false or unbacked;
    - how often a later agent repeats a dead end.

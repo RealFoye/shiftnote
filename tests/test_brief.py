@@ -6,7 +6,7 @@ from shiftnote.brief import build_brief
 from shiftnote.config import STATUS_PATH, load_config
 from shiftnote.goals import approve
 from shiftnote.record import needs_save, save
-from shiftnote.session import current_session, load_current
+from shiftnote.session import all_states, current_session
 
 
 def brief(repo):
@@ -108,7 +108,7 @@ def test_dead_ends_are_shown(repo):
 
 def test_session_marker_is_local(repo):
     current_session(repo)
-    assert load_current(repo)["head"] == git(repo, "rev-parse", "HEAD").strip()
+    assert all_states(repo)[0]["head"] == git(repo, "rev-parse", "HEAD").strip()
     assert ".shiftnote/local" not in git(repo, "status", "--porcelain", "--untracked-files=all")
 
 

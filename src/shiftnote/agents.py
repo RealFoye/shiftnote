@@ -7,6 +7,7 @@ Antigravity (antigravity.google/docs/hooks).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,66 @@ def model_from_transcript(path: str | None) -> str | None:
         return None
     models = [m for m in re.findall(r'"model"\s*:\s*"([^"]+)"', data) if not m.startswith("<")]
     return models[-1] if models else None
+
+
+_EXIT_KEY = re.compile(r'"exit_?code"\s*:\s*(-?\d+)', re.I)
+_OUTPUT_KEYS = ("output", "stdout", "stderr", "aggregated_output", "formatted_output")
+
+
+def _json_fragments(text: str, limit: int = 20) -> list[object]:
+    """JSON values embedded in text, e.g. a result object after an "Output:" line."""
+    decoder, found, pos = json.JSONDecoder(), [], 0
+    while len(found) < limit:
+        starts = [i for i in (text.find("{", pos), text.find("[", pos)) if i >= 0]
+        if not starts:
+            break
+        start = min(starts)
+        try:
+            value, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if isinstance(value, (dict, list)):
+            found.append(value)
+        pos = end
+    return found
+
+
+def tool_result(response: object) -> tuple[int | None, str]:
+    """Exit code and command output from a tool response of unknown shape (Codex reports JSON inside text)."""
+    code: int | None = None
+    outputs: list[str] = []
+    texts: list[str] = []
+
+    def walk(value: object, depth: int = 0) -> None:
+        nonlocal code
+        if depth > 8:
+            return
+        if isinstance(value, dict):
+            for key in ("exit_code", "exitCode"):
+                if isinstance(value.get(key), int) and not isinstance(value.get(key), bool):
+                    code = value[key]
+            for key, item in value.items():
+                if key in _OUTPUT_KEYS and isinstance(item, str) and item.strip()[:1] not in ("{", "["):
+                    outputs.append(item)
+                else:
+                    walk(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+        elif isinstance(value, str):
+            fragments = _json_fragments(value)
+            for fragment in fragments:
+                walk(fragment, depth + 1)
+            if not fragments:
+                texts.append(value)
+            if code is None:
+                match = _EXIT_KEY.search(value)
+                code = int(match.group(1)) if match else _exit_from_text(value)
+
+    walk(response)
+    output = "\n".join(o for o in outputs if o) or "\n".join(t for t in texts if t)
+    return code, output
 
 
 _PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
@@ -157,14 +218,7 @@ class Codex(Adapter):
         elif tool == "Bash":
             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
             if event == "post-tool-use":
-                response = payload.get("tool_response")
-                inp.output = _text(response)
-                code = None
-                if isinstance(response, dict):
-                    for key in ("exit_code", "exitCode"):
-                        if isinstance(response.get(key), int):
-                            code = response[key]
-                inp.exit_code = code if code is not None else _exit_from_text(inp.output)
+                inp.exit_code, inp.output = tool_result(payload.get("tool_response"))
         return inp
 
 

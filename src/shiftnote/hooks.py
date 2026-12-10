@@ -13,14 +13,14 @@ import sys
 from pathlib import Path
 
 from . import gitutil
-from .agents import ADAPTERS, HookInput
+from .agents import ADAPTERS, HookInput, model_from_transcript
 from .brief import build_brief
-from .config import GOALS_PATH, HANDOFF_PATH, STATE_DIR, Config, is_initialized, load_config
+from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
 from .evidence import local_commands, promote_cited, record_command
 from .goals import checks_trusted, diff_goals, is_goal_path
 from .handoff import cited, read
-from .record import WorkState, base_ref, capture, changed_since, file_hash, load_status, needs_save, save, work_changes
-from .session import Identity, current_session, save_current, start_session, write_record
+from .record import WorkState, base_ref, capture, changed_since, load_status, needs_save, save, work_changes
+from .session import SESSION_ENV, Identity, add_model, current_session, observe, save_state, start_session, write_record
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 LIST_COMMANDS = 15
@@ -98,42 +98,51 @@ def stop_message(root: Path, cur: dict, why: str, *, optional: bool) -> str:
     return "\n".join(lines)
 
 
-def stop(root: Path, cfg: Config, inp: HookInput) -> str | None:
+def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
     """Returns a message that makes the agent continue, or None after saving the record."""
-    cur = current_session(root, Identity(inp.agent, inp.session_id, inp.model))
+    changed_handoff = observe(root, cur)
     if cfg.lock_goals and not checks_trusted(cfg, diff_goals(root, cfg)):
+        save_state(root, cur)
         write_record(root, cur)  # don't run unapproved check commands unattended; the next brief reports it
         return None
 
     state = capture(root)
-    handoff_now = file_hash(root, HANDOFF_PATH)
-    if handoff_now != cur.get("handoff_seen"):
-        cur["handoff_seen"], cur["turns_since_handoff"] = handoff_now, 0
-    else:
-        cur["turns_since_handoff"] = cur.get("turns_since_handoff", 0) + 1
+    cur["turns_since_handoff"] = 0 if changed_handoff else cur.get("turns_since_handoff", 0) + 1
 
     why, optional = None, False
     if cfg.require_update != "never":
         changes = pending_work(root, cfg, cur, state)
-        status = load_status(root)
-        baseline_handoff = status.get("handoff_sha256") if status else cur.get("handoff_sha256")
-        if changes and handoff_now == baseline_handoff:
+        if changes and not cur.get("handoff_changes_since_save"):
             what = "Work was committed" if cfg.require_update == "on-commit" else "Work changed"
-            why = f"{what} since the last save ({len(changes)} file(s)) and {HANDOFF_PATH} has not been updated."
+            why = (
+                f"{what} since the last save ({len(changes)} file(s)) and this session has not updated {HANDOFF_PATH}."
+            )
     if why is None and cfg.remind_after_turns and cur["turns_since_handoff"] >= cfg.remind_after_turns:
         why = f"{HANDOFF_PATH} has not been updated in the last {cur['turns_since_handoff']} turns."
         optional = True
 
     if why and not inp.stop_active and inp.may_continue:
         cur["turns_since_handoff"] = 0
-        save_current(root, cur)
+        save_state(root, cur)
         return stop_message(root, cur, why, optional=optional)
 
-    save_current(root, cur)
     promote_cited(root)
     status = save(root, cfg, session=cur["key"])[0] if needs_save(root, cfg, state) else None
+    if status is not None:
+        cur["handoff_changes_since_save"] = 0
+    save_state(root, cur)
     write_record(root, cur, status=status)
     return None
+
+
+def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
+    """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
+    try:
+        path = root / LOCAL_DIR / "payloads" / f"{agent}-{event}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2)[:200_000], encoding="utf-8")
+    except OSError:
+        pass
 
 
 def handle(agent: str, event: str, payload: dict) -> dict | None:
@@ -145,29 +154,45 @@ def handle(agent: str, event: str, payload: dict) -> dict | None:
         return adapter.nothing()
     if root is None or not is_initialized(root):
         return adapter.nothing()
+    _keep_payload(root, agent, event, payload)
     cfg = load_config(root)
     ident = Identity(inp.agent, inp.session_id, inp.model)
 
-    if event == "session-start":
-        return adapter.context(build_brief(root, cfg, session=start_session(root, ident)))
     if event == "pre-tool-use":
         reason = guard(root, cfg, inp)
         return adapter.deny(reason) if reason else adapter.nothing()
+
+    cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
+    if not cur.get("models") and inp.transcript_path and agent == "claude-code":
+        add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
+
+    if event == "session-start":
+        _export_session(cur)
+        save_state(root, cur)
+        return adapter.context(build_brief(root, cfg, session=cur))
     if event in ("post-tool-use", "post-tool-use-failure"):
+        observe(root, cur)
         if inp.tool_kind == "shell" and inp.command:
-            record_command(
-                root,
-                current_session(root, ident),
-                command=inp.command,
-                exit_code=inp.exit_code,
-                output=inp.output,
-                source=f"hook:{agent}",
-            )
+            record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
+                           source=f"hook:{agent}", model=inp.model)  # fmt: skip
+        save_state(root, cur)
         return adapter.nothing()
     if event == "stop":
-        message = stop(root, cfg, inp)
+        message = stop(root, cfg, inp, cur)
         return adapter.block_stop(message) if message else adapter.nothing()
     return adapter.nothing()
+
+
+def _export_session(cur: dict) -> None:
+    """Claude Code sources $CLAUDE_ENV_FILE into its shell, so `shiftnote run` there knows its session."""
+    env_file = os.environ.get("CLAUDE_ENV_FILE")
+    if not env_file:
+        return
+    try:
+        with open(env_file, "a", encoding="utf-8") as fh:
+            fh.write(f"export {SESSION_ENV}={cur['key']}\n")
+    except OSError:
+        pass
 
 
 def run_hook(agent: str, event: str, stdin_text: str) -> str | None:

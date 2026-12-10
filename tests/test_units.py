@@ -133,3 +133,46 @@ def test_sections_include_rejected_and_findings():
     assert zh == {"rejected": "- Redis", "findings": "- doc at x"}
     en = parse_sections("## Rejected\n- Redis\n## Findings\n- doc at x\n")
     assert en == zh
+
+
+def test_snapshot_sees_same_second_same_size_edits(tmp_path):
+    """Regression: copying the index with a fresh mtime made git trust stale stats (racy git)."""
+    import subprocess
+    import time
+
+    from shiftnote.gitutil import snapshot_tree
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    time.sleep(1.01 - time.time() % 1)  # start just after a second boundary
+    (tmp_path / "src.txt").write_text("v1\n")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")
+    (tmp_path / "src.txt").write_text("v2\n")  # same size, same second as the commit
+    time.sleep(1.1)  # the snapshot happens a second later
+    assert snapshot_tree(tmp_path) != git("rev-parse", "HEAD^{tree}").strip()
+
+
+def test_codex_tool_results_in_the_shapes_seen_in_practice():
+    import json
+
+    from shiftnote.agents import tool_result
+
+    inner = [
+        {
+            "status": "fulfilled",
+            "value": {"chunk_id": "554fe4", "exit_code": 1, "output": "1 file would be reformatted"},
+        }
+    ]
+    # The shape Codex shows the model: text items, the result JSON inside the second one.
+    items = [{"type": "input_text", "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"},
+             {"type": "input_text", "text": json.dumps(inner)}]  # fmt: skip
+    assert tool_result(items) == (1, "1 file would be reformatted")
+    # The same flattened into one string.
+    assert tool_result("Script completed\nOutput:\n" + json.dumps(inner)) == (1, "1 file would be reformatted")
+    # A command still running in a background session has no exit code yet.
+    assert tool_result('{"chunk_id": "c37c0a", "session_id": 30441, "output": ""}')[0] is None
+    assert tool_result({"exit_code": 0, "stdout": "ok"}) == (0, "ok")
+    assert tool_result("Exit code: 2\nboom")[0] == 2

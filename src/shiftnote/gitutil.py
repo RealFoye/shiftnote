@@ -71,7 +71,9 @@ def snapshot_tree(root: Path) -> str:
     with tempfile.TemporaryDirectory(prefix="shiftnote-") as tmp:
         tmp_index = Path(tmp) / "index"
         if index.is_file():
-            shutil.copyfile(index, tmp_index)
+            # copy2 keeps the index's mtime. Git trusts cached file stats only for files older than the index
+            # file, so a fresh mtime on the copy would hide same-size edits made in the second of the last write.
+            shutil.copy2(index, tmp_index)
         env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
         git(root, "add", "-A", env=env)
         return git(root, "write-tree", env=env).strip()

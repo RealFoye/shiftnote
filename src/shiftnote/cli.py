@@ -18,7 +18,7 @@ from .install import INSTALLERS, install_git_hook
 from .record import capture, needs_save, save
 from .review import build_review
 from .scaffold import init
-from .session import Identity, current_session, identity_from_env, write_record
+from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
 
 NOT_A_TTY = (
     "shiftnote approve must be run by a human in an interactive terminal.\n"
@@ -168,7 +168,9 @@ def cmd_run(root: Path, parts: list[str], ident: Identity | None) -> int:
         print("shiftnote run: give a command, e.g. `shiftnote run -- pytest -q`", file=sys.stderr)
         return 2
     cur = current_session(root, ident)
+    observe(root, cur)
     code, rec = run_and_record(root, cur, command)
+    save_state(root, cur)
     print(f"\nshiftnote: recorded evidence {rec['id']} (exit {code}). Cite it in HANDOFF.md as [{rec['id']}].",
           file=sys.stderr)  # fmt: skip
     return code
@@ -180,8 +182,10 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
         print(f"shiftnote: no evidence {eid} (only evidence cited in HANDOFF.md and saved is kept).", file=sys.stderr)
         return 2
     cur = current_session(root, ident)
+    observe(root, cur)
     print(f"shiftnote: re-running {eid}: {summary(old)}", file=sys.stderr)
     code, new = run_and_record(root, cur, old.get("command", ""), source="shiftnote rerun", extra={"reruns": eid})
+    save_state(root, cur)
     same_result = code == old.get("exit_code")
     state = capture(root)
     same_code = state.tree == old.get("tree") or (not old.get("dirty") and state.head == old.get("commit"))
@@ -205,6 +209,7 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
 def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
     cfg = load_config(root)
     cur = current_session(root, ident)
+    observe(root, cur)
     promoted = promote_cited(root)
     status = None
     if not if_needed or needs_save(root, cfg):
@@ -217,6 +222,9 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
         print("shiftnote: code unchanged since the last save; checks not re-run.")
     if promoted:
         print(f"shiftnote: kept cited evidence {', '.join(promoted)}")
+    if status is not None:
+        cur["handoff_changes_since_save"] = 0
+    save_state(root, cur)
     record = write_record(root, cur, status=status)
     if record:
         added = sum(len(v) for v in record["handoff"]["added"].values())
@@ -256,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
         ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
         if args.command == "brief":
             cur = current_session(root, ident)
+            observe(root, cur)
+            save_state(root, cur)
             sys.stdout.write(build_brief(root, load_config(root), run=not args.no_run, session=cur))
             return 0
         if args.command == "run":
