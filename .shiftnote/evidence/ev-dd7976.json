@@ -1,0 +1,17 @@
+{
+  "id": "ev-dd7976",
+  "command": "sh examples/demo.sh > /dev/null && echo demo ok",
+  "exit_code": 0,
+  "output_tail": "demo ok",
+  "recorded_at": "2026-12-10T04:51:36+00:00",
+  "commit": "48c9a4d7d8bd2ba6366114c85e581598c81eed28",
+  "tree": "e648512fc108411487733a55c3cada1233db5285",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-044611-claude-code-28bdb743",
+  "source": "shiftnote rerun",
+  "duration": 1.2,
+  "cwd": ".",
+  "reruns": "ev-e9c8df",
+  "dirty": false
+}
