@@ -1,0 +1,23 @@
+# shiftnote configuration.
+
+# Checks are the source of truth for progress: shell commands run from the repo root, exit code 0 = pass.
+# Setup (see AGENTS.md): python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+[[check]]
+name = "tests"
+run = ".venv/bin/python -m pytest -q"
+
+[[check]]
+name = "lint"
+run = ".venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests"
+
+[handoff]
+require_update = "on-commit"
+remind_after_turns = 10
+
+[goals]
+# Off for now: the author put the handoff record first. Turn on to require `shiftnote approve`.
+lock = false
+
+[protect]
+# Used only when the goal lock is on: the tests that pin down the core promises.
+files = ["tests/test_goals.py", "tests/test_hooks.py", "tests/test_evidence.py"]
