@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "key": "20261210-061603-antigravity-ee735231",
+  "agent": "antigravity",
+  "session_id": "ee735231-b085-4166-a590-ea4873324e12",
+  "models": [
+    "gemini-4-neon-high"
+  ],
+  "started_at": "2026-12-10T06:16:03.450+00:00",
+  "last_seen_at": "2026-12-10T06:19:15+00:00",
+  "start_commit": "72358ea258068ba40b14da645c9c425b790bf946",
+  "end_commit": "78651b5cedeabaca1c766c6a163d74239f71fee2",
+  "commits": [
+    {
+      "sha": "78651b5cedeabaca1c766c6a163d74239f71fee2",
+      "subject": "Document review --model examples in the READMEs"
+    }
+  ],
+  "handoff": {
+    "added": {
+      "findings": [
+        "- 在 README.md 和 README.zh-CN.md 的 `shiftnote review` 命令表与筛选示例里补充了 `--model` 用法（单独使用及与 `--agent`、`--since` 组合，说明区分大小写的完整模型名匹配及先于 `--last` 生效），提交为 78651b5。",
+        "- 2026-12-10 Antigravity 的收工提醒在真实会话里生效了：本会话提交 78651b5 后按要求先未更新交接记录，结束前被 Stop hook 拦下要求补写，本条与上一条均在被拦后补写。同时观察到沙箱内返回退出码 128 的 `git add` 与 `git commit` 在收工提醒的命令列表里仍被记为 `exit 0`，可对照 `.shiftnote/local/payloads/` 核对 Antigravity PostToolUse 的退出状态字段。"
+      ]
+    },
+    "removed": {}
+  },
+  "checks": {
+    "tests": "pass",
+    "lint": "pass"
+  },
+  "saved_at": "2026-12-10T06:19:15+00:00"
+}

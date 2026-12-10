@@ -1,0 +1,117 @@
+diff --git a/src/shiftnote/cli.py b/src/shiftnote/cli.py
+index 95dbe75..59c0fe8 100644
+--- a/src/shiftnote/cli.py
++++ b/src/shiftnote/cli.py
+@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
+ 
+     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
+     p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
++    p.add_argument("--model", help="only sessions matching this model name exactly (e.g. gpt-5.2)")
+     p.add_argument("--last", type=int, help="only the latest N sessions")
+     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
+ 
+@@ -259,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
+ 
+     try:
+         if args.command == "review":
+-            sys.stdout.write(build_review(root, agent=args.agent, last=args.last, since=args.since))
++            sys.stdout.write(build_review(root, agent=args.agent, model=args.model, last=args.last, since=args.since))
+             return 0
+         ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
+         if args.command == "brief":
+diff --git a/src/shiftnote/review.py b/src/shiftnote/review.py
+index 6b94d39..c0ff490 100644
+--- a/src/shiftnote/review.py
++++ b/src/shiftnote/review.py
+@@ -11,17 +11,24 @@ from .session import label, list_records
+ ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
+ 
+ 
+-def build_review(root: Path, *, agent: str | None = None, last: int | None = None, since: str | None = None) -> str:
++def build_review(
++    root: Path, *, agent: str | None = None, model: str | None = None, last: int | None = None, since: str | None = None
++) -> str:
+     records = list_records(root)
++    filters = []
+     if agent is not None:
+         records = [r for r in records if (r.get("agent") or "unknown") == agent]
++        filters.append(f"agent {agent!r}")
++    if model is not None:
++        records = [r for r in records if model in (r.get("models") or [])]
++        filters.append(f"model {model!r}")
+     if since:
+         records = [r for r in records if str(r.get("started_at", "")) >= since]
+     if last:
+         records = records[:last]
+     out = ["# shiftnote review", ""]
+     if not records:
+-        out.append("No sessions recorded yet." if agent is None else f"No sessions found for agent {agent!r}.")
++        out.append(f"No sessions found for {' and '.join(filters)}." if filters else "No sessions recorded yet.")
+         return "\n".join(out) + "\n"
+ 
+     evidence_by_session: dict[str, list[dict]] = {}
+diff --git a/tests/test_evidence.py b/tests/test_evidence.py
+index 0af64be..1f5c949 100644
+--- a/tests/test_evidence.py
++++ b/tests/test_evidence.py
+@@ -169,32 +169,43 @@ def test_review_lists_who_did_what(repo):
+ 
+ 
+ @pytest.mark.parametrize(
+-    ("args", "sessions"),
++    ("args", "sessions", "empty_message"),
+     [
+-        (["--agent", "cursor"], ["cursor-new", "cursor-old"]),
+-        (["--agent", "cursor", "--last", "1"], ["cursor-new"]),
+-        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"]),
+-        (["--agent", "cur"], []),
++        (["--agent", "cursor"], ["cursor-new", "cursor-old"], None),
++        (["--agent", "cursor", "--last", "1"], ["cursor-new"], None),
++        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"], None),
++        (["--agent", "cur"], [], "No sessions found for agent 'cur'."),
++        (["--model", "model-two"], ["nightly", "cursor-new", "cursor-old"], None),
++        (["--model", "model-one", "--last", "1"], ["cursor-old"], None),
++        (["--model", "model-two", "--since", "2026-06-03"], ["nightly"], None),
++        (["--agent", "cursor", "--model", "model-two", "--last", "1"], ["cursor-new"], None),
++        (["--model", "model"], [], "No sessions found for model 'model'."),
++        (["--model", "MODEL-TWO"], [], "No sessions found for model 'MODEL-TWO'."),
++        (
++            ["--agent", "cursor-nightly", "--model", "model-one"],
++            [],
++            "No sessions found for agent 'cursor-nightly' and model 'model-one'.",
++        ),
+     ],
+ )
+-def test_review_filters_sessions_by_agent(repo, args, sessions):
+-    for sid, agent, model, date in [
+-        ("cursor-old", "cursor", "model-one", "2026-06-01"),
+-        ("cursor-new", "cursor", "model-two", "2026-06-02"),
+-        ("nightly", "cursor-nightly", "model-two", "2026-06-03"),
++def test_review_filters_sessions(repo, args, sessions, empty_message):
++    for sid, agent, models, date in [
++        ("cursor-old", "cursor", ["model-one", "model-two"], "2026-06-01"),
++        ("cursor-new", "cursor", ["model-two"], "2026-06-02"),
++        ("nightly", "cursor-nightly", ["model-two"], "2026-06-03"),
++        ("legacy", "codex", None, "2026-06-04"),
+     ]:
+-        write(
+-            repo,
+-            f".shiftnote/sessions/{sid}.json",
+-            json.dumps({"key": sid, "agent": agent, "models": [model], "started_at": f"{date}T10:00:00+00:00"}),
+-        )
++        record = {"key": sid, "agent": agent, "started_at": f"{date}T10:00:00+00:00"}
++        if models is not None:
++            record["models"] = models
++        write(repo, f".shiftnote/sessions/{sid}.json", json.dumps(record))
+ 
+     proc = shiftnote(repo, "review", *args)
+     assert proc.returncode == 0, proc.stderr
+     shown = [line.split("`")[1] for line in proc.stdout.splitlines() if line.startswith("session `")]
+     assert shown == sessions
+-    if not sessions:
+-        assert "No sessions found for agent 'cur'." in proc.stdout
++    if empty_message:
++        assert empty_message in proc.stdout
+ 
+ 
+ def test_no_patch_before_the_first_commit(tmp_path):

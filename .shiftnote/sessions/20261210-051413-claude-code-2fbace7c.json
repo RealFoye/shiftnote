@@ -7,10 +7,22 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-10T05:29:47+00:00",
+  "last_seen_at": "2026-12-10T06:50:08+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "f347f59db77bc1838a0a87583b5f4ccf6e7a38a0",
+  "end_commit": "5756a7ea60146f6a811da281e7d2795517aa4e3b",
   "commits": [
+    {
+      "sha": "5756a7ea60146f6a811da281e7d2795517aa4e3b",
+      "subject": "Read exit codes where Codex and Antigravity actually report them"
+    },
+    {
+      "sha": "f7a0f391c6e021c27fb25c5078cb60f15a789012",
+      "subject": "Credit handoff edits to the editing session right away"
+    },
+    {
+      "sha": "52d1e10c95fee1dfdad9df4c9cacc8d69df9e41f",
+      "subject": "Record the first real trial: handoff entries, evidence and sessions"
+    },
     {
       "sha": "f347f59db77bc1838a0a87583b5f4ccf6e7a38a0",
       "subject": "Fix what the first real run with Claude Code, Codex and Antigravity found"
@@ -31,20 +43,33 @@
         "- 只有一个\"当前会话\"标记：Claude Code 和 Antigravity 同时在仓库里工作时互相抢，会话被拆成多段，Antigravity 写的交接条目没记到它名下。已改成每个会话各自一份状态，谁的 hook 先看到改动就记给谁；会话开始前的改动不记给任何人。回归测试 [ev-c6357c]。",
         "- Codex 的退出码按文档猜成 `Exit code: N` 文本，实际是嵌在输出 JSON 里的 `\"exit_code\"` 字段，试用中 13 条命令有 12 条记成\"未知\"。已按实际格式解析，回归测试 [ev-c6357c]。",
         "- 引号里的 `|` 被当成管道拆开，`rg 'a|b'` 这类只读命令被误记成了证据候选。已改用 shlex 分词。",
-        "- Codex 照 AGENTS.md 手动传了 `--model gpt-6`，盖过了 hook 给的准确名称 `gpt-6.2-sol`。已改成 hook 报的模型优先，简报也会告诉 agent 它已经被 hook 记录，不用再传 `--agent`/`--model`。"
+        "- Codex 照 AGENTS.md 手动传了 `--model gpt-6`，盖过了 hook 给的准确名称 `gpt-6.2-sol`。已改成 hook 报的模型优先，简报也会告诉 agent 它已经被 hook 记录，不用再传 `--agent`/`--model`。",
+        "- Antigravity 在沙箱里失败（退出码 128）的 `git add` 和 `git commit` 被记成了 exit 0 [ev-2492ff] [ev-70bf1f]。原因是按文档读的 `error` 字段只在工具调用本身出错时才有内容，命令返回非零时它是空的。真实数据里有一个文档没写的 `result` 字段，内容是 \"Command exited with code N.\" 加命令输出。已改成读它，读不到时记\"未知\"，不再当成 0。Antigravity 自己在交接记录里报了这个问题。",
+        "- Codex 0.175.0 的 hook 数据里只有命令输出的纯文本，没有退出码，第二轮记下的命令全是\"未知\" [ev-0599aa]。第一轮看到的 `exit_code` 来自给模型看的那层包装，不在 hook 数据里。已改成用 hook 给的 `tool_use_id` 去 Codex 的会话日志（rollout）里查 `item_completed` 事件。这个格式是 Codex 内部的，查不到就记\"未知\"。"
       ],
       "findings": [
         "- 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。",
         "- 上面\"在 README.md 和 README.zh-CN.md 的命令说明下方补充了……\"那条是 antigravity（gemini-4-neon-high）写的，因为并发 bug 没记到它名下。",
-        "- 每家 hook 最近一次的原始数据保存在本机 `.shiftnote/local/payloads/`（不进 git），用来对照真实格式。"
+        "- 每家 hook 最近一次的原始数据保存在本机 `.shiftnote/local/payloads/`（不进 git），用来对照真实格式。",
+        "- 2026-12-10 Claude Code 的收工提醒在真实会话里生效了：本会话提交 f7a0f39 后没更新交接记录，结束前被 Stop hook 拦下，要求补写。这份补写就是被拦之后写的。",
+        "- 第二轮真实试用（2026-12-10）：Codex（gpt-6.2-sol）加了 `review --model`（72358ea），Antigravity（gemini-4-neon-high）补了 README（78651b5）。归属全部正确：模型名没再被自报覆盖，提交和交接条目都记到了各自名下。Antigravity 提交后没写交接，被 Stop hook 拦下补写，`decision: continue` 在真实环境里生效。",
+        "- 用两家第二轮的真实日志验证新的退出码读取：Codex 会话日志里 33 条命令全部查对（含 1 和 4），Antigravity 的 128 和 0 都读对 [ev-e32d51]。"
       ],
       "next": [
-        "- 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。"
+        "- 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。",
+        "- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。",
+        "- 开源前：hook 改成共享安装（配置里不写本机路径），没装 shiftnote 时静默跳过，加 `shiftnote doctor` 检查各家 hook 是否真的在触发。"
+      ],
+      "decisions": [
+        "- 2026-12-10 第一轮试用的改动按来源分开提交：Codex 的 `review --agent`（a59415a）、Antigravity 的 README 说明（09ce2cb）、Claude Code 的修复（f347f59），最后单独提交记录（52d1e10）。用户同意这样分。",
+        "- 2026-12-10 提交信息里不写是哪个 agent 做的，归属看 `.shiftnote/sessions/`。agent 决定。理由：用户规定 git 里不出现 AI 署名。",
+        "- 2026-12-10 PostToolUse 在 agent 改文件时也触发（Claude Code 的 Edit/Write、Codex 的 apply_patch、Antigravity 的 edit_file/write_file），这样交接条目当场就记到改它的会话名下（f7a0f39）。agent 决定。理由：只在跑命令或收工时才检查的话，另一个 agent 的 hook 可能先看到这处改动，把功劳记走。"
       ]
     },
     "removed": {
       "next": [
-        "- 在真实的 Claude Code、Codex、Antigravity 里各跑一次完整交接。三家的 hook 只按官方文档用模拟输入测过，真实 payload 可能有出入，尤其是：Codex 的 PostToolUse 输出里怎么写退出码；Antigravity 的 Stop 字段。"
+        "- 在真实的 Claude Code、Codex、Antigravity 里各跑一次完整交接。三家的 hook 只按官方文档用模拟输入测过，真实 payload 可能有出入，尤其是：Codex 的 PostToolUse 输出里怎么写退出码；Antigravity 的 Stop 字段。",
+        "- 用本仓库自己吃自己的狗粮：作者用哪个 agent 开发，就给它装上 hook（`shiftnote install claude-code --local` 等）。"
       ]
     }
   },
@@ -52,5 +77,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-10T05:29:47+00:00"
+  "saved_at": "2026-12-10T06:50:08+00:00"
 }

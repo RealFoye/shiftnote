@@ -12,7 +12,8 @@
 ## 下一步
 
 - 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。
-- 用本仓库自己吃自己的狗粮：作者用哪个 agent 开发，就给它装上 hook（`shiftnote install claude-code --local` 等）。
+- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
+- 开源前：hook 改成共享安装（配置里不写本机路径），没装 shiftnote 时静默跳过，加 `shiftnote doctor` 检查各家 hook 是否真的在触发。
 - M2 对照实验：对照组是"普通 HANDOFF.md 加一句先跑测试"，实验组是 shiftnote；跑 10–20 条跨 agent 的交接链。指标：说法失实率、无证据说法的比例、B 误信的次数、重复踩坑的次数、完成率和花费。结果不管好坏都写进 README。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
@@ -27,6 +28,11 @@
 - 2026-12-10 Claude Code 的模型名：SessionStart 偶尔会带，其他时候从会话记录（transcript）里读最近一条 model。agent 决定。理由：官方文档说只有 SessionStart 可能带 model，也没有 `$CLAUDE_MODEL` 环境变量。
 - 2026-12-10 提交作者仍是作者本人，"哪个 agent 做的"记在 `.shiftnote/sessions/` 里。用户的规则：git 里只能出现作者自己。
 - 用户要求给 `shiftnote review` 加 `--agent` 并补测试。Codex 采用记录中的 agent 名称精确匹配，以兼容手动登记的名称。日期和 agent 筛选先于 `--last`，让数量限制针对符合条件的会话。
+
+- 2026-12-10 第一轮试用的改动按来源分开提交：Codex 的 `review --agent`（a59415a）、Antigravity 的 README 说明（09ce2cb）、Claude Code 的修复（f347f59），最后单独提交记录（52d1e10）。用户同意这样分。
+- 2026-12-10 提交信息里不写是哪个 agent 做的，归属看 `.shiftnote/sessions/`。agent 决定。理由：用户规定 git 里不出现 AI 署名。
+- 2026-12-10 PostToolUse 在 agent 改文件时也触发（Claude Code 的 Edit/Write、Codex 的 apply_patch、Antigravity 的 edit_file/write_file），这样交接条目当场就记到改它的会话名下（f7a0f39）。agent 决定。理由：只在跑命令或收工时才检查的话，另一个 agent 的 hook 可能先看到这处改动，把功劳记走。
+- 用户要求给 `shiftnote review` 加 `--model` 并按完整模型名筛选。Codex 采用区分大小写的匹配，命中会话里的任意一个模型即保留该会话。和 `--agent`、`--since` 一起筛选后再取 `--last`。
 
 ## 否决的方案
 
@@ -47,6 +53,8 @@
 - Codex 的退出码按文档猜成 `Exit code: N` 文本，实际是嵌在输出 JSON 里的 `"exit_code"` 字段，试用中 13 条命令有 12 条记成"未知"。已按实际格式解析，回归测试 [ev-c6357c]。
 - 引号里的 `|` 被当成管道拆开，`rg 'a|b'` 这类只读命令被误记成了证据候选。已改用 shlex 分词。
 - Codex 照 AGENTS.md 手动传了 `--model gpt-6`，盖过了 hook 给的准确名称 `gpt-6.2-sol`。已改成 hook 报的模型优先，简报也会告诉 agent 它已经被 hook 记录，不用再传 `--agent`/`--model`。
+- Antigravity 在沙箱里失败（退出码 128）的 `git add` 和 `git commit` 被记成了 exit 0 [ev-2492ff] [ev-70bf1f]。原因是按文档读的 `error` 字段只在工具调用本身出错时才有内容，命令返回非零时它是空的。真实数据里有一个文档没写的 `result` 字段，内容是 "Command exited with code N." 加命令输出。已改成读它，读不到时记"未知"，不再当成 0。Antigravity 自己在交接记录里报了这个问题。
+- Codex 0.175.0 的 hook 数据里只有命令输出的纯文本，没有退出码，第二轮记下的命令全是"未知" [ev-0599aa]。第一轮看到的 `exit_code` 来自给模型看的那层包装，不在 hook 数据里。已改成用 hook 给的 `tool_use_id` 去 Codex 的会话日志（rollout）里查 `item_completed` 事件。这个格式是 Codex 内部的，查不到就记"未知"。
 
 ## 发现与产物
 
@@ -61,5 +69,12 @@
 - 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。
 - 上面"在 README.md 和 README.zh-CN.md 的命令说明下方补充了……"那条是 antigravity（gemini-4-neon-high）写的，因为并发 bug 没记到它名下。
 - 每家 hook 最近一次的原始数据保存在本机 `.shiftnote/local/payloads/`（不进 git），用来对照真实格式。
+- 2026-12-10 Claude Code 的收工提醒在真实会话里生效了：本会话提交 f7a0f39 后没更新交接记录，结束前被 Stop hook 拦下，要求补写。这份补写就是被拦之后写的。
+- 按用户要求试跑 `.venv/bin/python -m pytest -q tests/没有这个文件.py`。pytest 报文件不存在，未运行测试，退出码为 4 [ev-8bd1f4]。
+- `review --model` 的 CLI 用例覆盖同一会话记录多个模型、旧记录缺少模型字段、无匹配，以及与 `--agent`、`--since`、`--last` 组合使用。全量检查见 [ev-88a214]。
+- 在 README.md 和 README.zh-CN.md 的 `shiftnote review` 命令表与筛选示例里补充了 `--model` 用法（单独使用及与 `--agent`、`--since` 组合，说明区分大小写的完整模型名匹配及先于 `--last` 生效），提交为 78651b5。
+- 2026-12-10 Antigravity 的收工提醒在真实会话里生效了：本会话提交 78651b5 后按要求先未更新交接记录，结束前被 Stop hook 拦下要求补写，本条与上一条均在被拦后补写。同时观察到沙箱内返回退出码 128 的 `git add` 与 `git commit` 在收工提醒的命令列表里仍被记为 `exit 0`，可对照 `.shiftnote/local/payloads/` 核对 Antigravity PostToolUse 的退出状态字段。
+- 第二轮真实试用（2026-12-10）：Codex（gpt-6.2-sol）加了 `review --model`（72358ea），Antigravity（gemini-4-neon-high）补了 README（78651b5）。归属全部正确：模型名没再被自报覆盖，提交和交接条目都记到了各自名下。Antigravity 提交后没写交接，被 Stop hook 拦下补写，`decision: continue` 在真实环境里生效。
+- 用两家第二轮的真实日志验证新的退出码读取：Codex 会话日志里 33 条命令全部查对（含 1 和 4），Antigravity 的 128 和 0 都读对 [ev-e32d51]。
 
 ## 目标修改提议

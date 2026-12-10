@@ -1,0 +1,19 @@
+{
+  "id": "ev-2492ff",
+  "command": "git add README.md README.zh-CN.md",
+  "exit_code": 0,
+  "output_tail": "",
+  "recorded_at": "2026-12-10T06:17:13+00:00",
+  "commit": "72358ea258068ba40b14da645c9c425b790bf946",
+  "tree": "6f02197339f9239243e10bdb5a80eb6181f8c750",
+  "agent": "antigravity",
+  "model": "gemini-4-neon-high",
+  "session": "20261210-061603-antigravity-ee735231",
+  "source": "hook:antigravity",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-2492ff.patch",
+  "changed_files": [
+    "README.md",
+    "README.zh-CN.md"
+  ]
+}

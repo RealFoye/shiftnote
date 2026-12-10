@@ -1,0 +1,20 @@
+{
+  "id": "ev-0599aa",
+  "command": ".venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
+  "exit_code": null,
+  "output_tail": "All checks passed!\n25 files already formatted",
+  "recorded_at": "2026-12-10T05:49:56+00:00",
+  "commit": "f7a0f391c6e021c27fb25c5078cb60f15a789012",
+  "tree": "a51fe272c281402e8a1da68ad0a414bbf6f0586f",
+  "agent": "codex",
+  "model": "gpt-6.2-sol",
+  "session": "20261210-054805-codex-01a25e7e",
+  "source": "hook:codex",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-0599aa.patch",
+  "changed_files": [
+    "src/shiftnote/cli.py",
+    "src/shiftnote/review.py",
+    "tests/test_evidence.py"
+  ]
+}

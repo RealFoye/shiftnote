@@ -1,0 +1,19 @@
+{
+  "id": "ev-70bf1f",
+  "command": "git commit -m \"Document review --model examples in the READMEs\" -m \"Add --model to the review command table and filtering examples in README.md and README.zh-CN.md, noting exact case-sensitive matching and that it applies before --last.\"",
+  "exit_code": 0,
+  "output_tail": "",
+  "recorded_at": "2026-12-10T06:17:36+00:00",
+  "commit": "72358ea258068ba40b14da645c9c425b790bf946",
+  "tree": "6f02197339f9239243e10bdb5a80eb6181f8c750",
+  "agent": "antigravity",
+  "model": "gemini-4-neon-high",
+  "session": "20261210-061603-antigravity-ee735231",
+  "source": "hook:antigravity",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-70bf1f.patch",
+  "changed_files": [
+    "README.md",
+    "README.zh-CN.md"
+  ]
+}

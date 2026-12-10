@@ -1,0 +1,22 @@
+{
+  "id": "ev-e32d51",
+  "command": ".venv/bin/python -I /private/tmp/claude-501/s/293988340993/scratchpad/check_exit_codes.py",
+  "exit_code": 0,
+  "output_tail": "antigravity: 11 command results, exit codes [0, 128]\ncodex: 33/33 exit codes recovered from the rollout, codes seen [0, 1, 4]",
+  "recorded_at": "2026-12-10T06:31:30+00:00",
+  "commit": "78651b5cedeabaca1c766c6a163d74239f71fee2",
+  "tree": "c705c73832c6a22b8208389841d93282af811f9e",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-051413-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 0.05,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-e32d51.patch",
+  "changed_files": [
+    "src/shiftnote/agents.py",
+    "src/shiftnote/hooks.py",
+    "tests/test_units.py"
+  ]
+}

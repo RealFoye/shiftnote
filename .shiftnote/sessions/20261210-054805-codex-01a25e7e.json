@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "key": "20261210-054805-codex-01a25e7e",
+  "agent": "codex",
+  "session_id": "01a25e7e-6e78-70d1-9e94-59e5c7fb1fec",
+  "models": [
+    "gpt-6.2-sol"
+  ],
+  "started_at": "2026-12-10T05:48:05.223+00:00",
+  "last_seen_at": "2026-12-10T06:01:52+00:00",
+  "start_commit": "f7a0f391c6e021c27fb25c5078cb60f15a789012",
+  "end_commit": "72358ea258068ba40b14da645c9c425b790bf946",
+  "commits": [
+    {
+      "sha": "72358ea258068ba40b14da645c9c425b790bf946",
+      "subject": "Add --model to shiftnote review"
+    }
+  ],
+  "handoff": {
+    "added": {
+      "decisions": [
+        "- 用户要求给 `shiftnote review` 加 `--model` 并按完整模型名筛选。Codex 采用区分大小写的匹配，命中会话里的任意一个模型即保留该会话。和 `--agent`、`--since` 一起筛选后再取 `--last`。"
+      ],
+      "findings": [
+        "- 按用户要求试跑 `.venv/bin/python -m pytest -q tests/没有这个文件.py`。pytest 报文件不存在，未运行测试，退出码为 4 [ev-8bd1f4]。",
+        "- `review --model` 的 CLI 用例覆盖同一会话记录多个模型、旧记录缺少模型字段、无匹配，以及与 `--agent`、`--since`、`--last` 组合使用。全量检查见 [ev-88a214]。"
+      ]
+    },
+    "removed": {}
+  },
+  "checks": {
+    "tests": "pass",
+    "lint": "pass"
+  }
+}

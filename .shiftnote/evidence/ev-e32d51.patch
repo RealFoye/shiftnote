@@ -1,0 +1,170 @@
+diff --git a/src/shiftnote/agents.py b/src/shiftnote/agents.py
+index c6a410e..f5f8045 100644
+--- a/src/shiftnote/agents.py
++++ b/src/shiftnote/agents.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ 
+ import json
+ import re
++import time
+ from dataclasses import dataclass, field
+ from pathlib import Path
+ 
+@@ -132,6 +133,57 @@ def tool_result(response: object) -> tuple[int | None, str]:
+     return code, output
+ 
+ 
++def codex_exit_from_rollout(path: str | None, call_id: str | None, tries: int = 3) -> int | None:
++    """Exit code of a Codex command from its session log (rollout), matched by the hook's tool_use_id.
++
++    Codex's hook payload has only the command output (checked with Codex 0.175.0), but its rollout logs an
++    ``item_completed`` event with the exit code just before the hook runs. The rollout format is internal to
++    Codex, so this is best effort: anything unexpected gives None ("unknown"), never a guess.
++    """
++    if not path or not call_id:
++        return None
++    for attempt in range(tries):
++        try:
++            with open(path, "rb") as fh:
++                fh.seek(0, 2)
++                fh.seek(max(0, fh.tell() - 2 * 1024 * 1024))
++                lines = fh.read().decode(errors="replace").splitlines()
++        except OSError:
++            return None
++        for line in reversed(lines):
++            if call_id not in line or "item_completed" not in line:
++                continue
++            try:
++                item = (json.loads(line).get("payload") or {}).get("item") or {}
++            except (json.JSONDecodeError, AttributeError):
++                continue
++            code = item.get("exit_code")
++            if item.get("id") == call_id and isinstance(code, int) and not isinstance(code, bool):
++                return code
++        if attempt + 1 < tries:
++            time.sleep(0.1)  # the log line is written a moment before the hook; give it a beat if it lags
++    return None
++
++
++_AG_EXIT = re.compile(r"Command exited with code (-?\d+)")
++
++
++def antigravity_result(result: str, error: str) -> tuple[int | None, str]:
++    """Exit code and output from Antigravity's run_command result text.
++
++    The result reads "Command exited with code N." followed by "Command output:" (seen in Antigravity CLI
++    1.5.27). The documented ``error`` field stays empty when a command merely exits non-zero.
++    """
++    match = _AG_EXIT.search(result)
++    _, sep, after = result.partition("Command output:")
++    output = after.strip() if sep else result.strip()
++    if match:
++        return int(match.group(1)), output
++    if error:
++        return _exit_from_text(error), error
++    return None, output  # no exit code reported: unknown, not success
++
++
+ _PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
+ 
+ 
+@@ -219,6 +271,8 @@ class Codex(Adapter):
+             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
+             if event == "post-tool-use":
+                 inp.exit_code, inp.output = tool_result(payload.get("tool_response"))
++                if inp.exit_code is None:
++                    inp.exit_code = codex_exit_from_rollout(inp.transcript_path, _str(payload.get("tool_use_id")))
+         return inp
+ 
+ 
+@@ -248,9 +302,9 @@ class Antigravity(Adapter):
+         elif tool == "run_command":
+             inp.tool_kind, inp.command = "shell", _str(args.get("CommandLine"))
+             if event == "post-tool-use":
+-                error = _text(payload.get("error"))
+-                inp.output = error
+-                inp.exit_code = 0 if not error else _exit_from_text(error)
++                inp.exit_code, inp.output = antigravity_result(
++                    _text(payload.get("result")), _text(payload.get("error"))
++                )
+         return inp
+ 
+     def context(self, text: str) -> dict:
+diff --git a/src/shiftnote/hooks.py b/src/shiftnote/hooks.py
+index d5e455b..7a10907 100644
+--- a/src/shiftnote/hooks.py
++++ b/src/shiftnote/hooks.py
+@@ -94,7 +94,8 @@ def stop_message(root: Path, cur: dict, why: str, *, optional: bool) -> str:
+         lines += ["", "Commands recorded in this session (cite the ones that back an entry):"]
+         for c in recent:
+             code = "?" if c.get("exit_code") is None else c["exit_code"]
+-            lines.append(f"- {c['id']}  exit {code}  {c.get('command', '')[:160]}")
++            first, *rest = (c.get("command") or "").strip().splitlines() or [""]
++            lines.append(f"- {c['id']}  exit {code}  {first[:120]}" + (" ..." if rest or len(first) > 120 else ""))
+     return "\n".join(lines)
+ 
+ 
+diff --git a/tests/test_units.py b/tests/test_units.py
+index a218134..fb39a62 100644
+--- a/tests/test_units.py
++++ b/tests/test_units.py
+@@ -176,3 +176,59 @@ def test_codex_tool_results_in_the_shapes_seen_in_practice():
+     assert tool_result('{"chunk_id": "c37c0a", "session_id": 30441, "output": ""}')[0] is None
+     assert tool_result({"exit_code": 0, "stdout": "ok"}) == (0, "ok")
+     assert tool_result("Exit code: 2\nboom")[0] == 2
++
++
++# --- round two of real use: exit codes as the agents actually report them -----------------
++
++
++def test_antigravity_exit_code_comes_from_the_result_text():
++    from shiftnote.agents import antigravity_result
++
++    failed = (
++        "Created At: 2026-12-10T14:17:10+08:00\nCompleted At: 2026-12-10T14:17:13+08:00\n"
++        "Command exited with code 128.\n\nCommand output:\nfatal: Unable to create '.git/index.lock'\r\n"
++    )
++    assert antigravity_result(failed, "") == (128, "fatal: Unable to create '.git/index.lock'")
++    assert antigravity_result("Command exited with code 0.\n\nNo output from the command.", "")[0] == 0
++    assert antigravity_result("", "exit status 2") == (2, "exit status 2")
++    assert antigravity_result("Command is still running in the background.", "")[0] is None  # unknown, not success
++
++
++def test_codex_exit_code_comes_from_its_rollout(tmp_path):
++    import json
++
++    from shiftnote.agents import ADAPTERS, codex_exit_from_rollout
++
++    rollout = tmp_path / "rollout.jsonl"
++    events = [
++        {"type": "event_msg", "payload": {"type": "item_completed",
++                                          "item": {"type": "CommandExecution", "id": "exec-1", "exit_code": 4}}},
++        {"type": "event_msg", "payload": {"type": "item_completed",
++                                          "item": {"type": "CommandExecution", "id": "exec-2", "exit_code": 0}}},
++    ]  # fmt: skip
++    rollout.write_text("\n".join(json.dumps(e) for e in events) + "\n")
++    assert codex_exit_from_rollout(str(rollout), "exec-1") == 4
++    assert codex_exit_from_rollout(str(rollout), "exec-9", tries=1) is None
++    assert codex_exit_from_rollout(str(tmp_path / "missing.jsonl"), "exec-1") is None
++    # The hook payload of Codex 0.175.0: plain output text, no exit code.
++    payload = {
++        "session_id": "s",
++        "transcript_path": str(rollout),
++        "tool_name": "Bash",
++        "tool_use_id": "exec-1",
++        "tool_input": {"command": "pytest -q tests/missing.py"},
++        "tool_response": "ERROR: file not found",
++    }
++    inp = ADAPTERS["codex"].parse("post-tool-use", payload)
++    assert (inp.exit_code, inp.output) == (4, "ERROR: file not found")
++
++
++def test_stop_message_shows_first_line_of_commands(repo):
++    from shiftnote.evidence import record_command
++    from shiftnote.hooks import stop_message
++    from shiftnote.session import Identity, current_session
++
++    cur = current_session(repo, Identity("claude-code", "s1"))
++    record_command(repo, cur, command="python3 - <<'EOF'\nprint(1)\nEOF", exit_code=0, output="", source="t")
++    message = stop_message(repo, cur, "why", optional=False)
++    assert "exit 0  python3 - <<'EOF' ..." in message and "print(1)" not in message
