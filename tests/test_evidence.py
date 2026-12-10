@@ -169,32 +169,43 @@ def test_review_lists_who_did_what(repo):
 
 
 @pytest.mark.parametrize(
-    ("args", "sessions"),
+    ("args", "sessions", "empty_message"),
     [
-        (["--agent", "cursor"], ["cursor-new", "cursor-old"]),
-        (["--agent", "cursor", "--last", "1"], ["cursor-new"]),
-        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"]),
-        (["--agent", "cur"], []),
+        (["--agent", "cursor"], ["cursor-new", "cursor-old"], None),
+        (["--agent", "cursor", "--last", "1"], ["cursor-new"], None),
+        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"], None),
+        (["--agent", "cur"], [], "No sessions found for agent 'cur'."),
+        (["--model", "model-two"], ["nightly", "cursor-new", "cursor-old"], None),
+        (["--model", "model-one", "--last", "1"], ["cursor-old"], None),
+        (["--model", "model-two", "--since", "2026-06-03"], ["nightly"], None),
+        (["--agent", "cursor", "--model", "model-two", "--last", "1"], ["cursor-new"], None),
+        (["--model", "model"], [], "No sessions found for model 'model'."),
+        (["--model", "MODEL-TWO"], [], "No sessions found for model 'MODEL-TWO'."),
+        (
+            ["--agent", "cursor-nightly", "--model", "model-one"],
+            [],
+            "No sessions found for agent 'cursor-nightly' and model 'model-one'.",
+        ),
     ],
 )
-def test_review_filters_sessions_by_agent(repo, args, sessions):
-    for sid, agent, model, date in [
-        ("cursor-old", "cursor", "model-one", "2026-06-01"),
-        ("cursor-new", "cursor", "model-two", "2026-06-02"),
-        ("nightly", "cursor-nightly", "model-two", "2026-06-03"),
+def test_review_filters_sessions(repo, args, sessions, empty_message):
+    for sid, agent, models, date in [
+        ("cursor-old", "cursor", ["model-one", "model-two"], "2026-06-01"),
+        ("cursor-new", "cursor", ["model-two"], "2026-06-02"),
+        ("nightly", "cursor-nightly", ["model-two"], "2026-06-03"),
+        ("legacy", "codex", None, "2026-06-04"),
     ]:
-        write(
-            repo,
-            f".shiftnote/sessions/{sid}.json",
-            json.dumps({"key": sid, "agent": agent, "models": [model], "started_at": f"{date}T10:00:00+00:00"}),
-        )
+        record = {"key": sid, "agent": agent, "started_at": f"{date}T10:00:00+00:00"}
+        if models is not None:
+            record["models"] = models
+        write(repo, f".shiftnote/sessions/{sid}.json", json.dumps(record))
 
     proc = shiftnote(repo, "review", *args)
     assert proc.returncode == 0, proc.stderr
     shown = [line.split("`")[1] for line in proc.stdout.splitlines() if line.startswith("session `")]
     assert shown == sessions
-    if not sessions:
-        assert "No sessions found for agent 'cur'." in proc.stdout
+    if empty_message:
+        assert empty_message in proc.stdout
 
 
 def test_no_patch_before_the_first_commit(tmp_path):

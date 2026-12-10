@@ -11,17 +11,24 @@ from .session import label, list_records
 ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
 
 
-def build_review(root: Path, *, agent: str | None = None, last: int | None = None, since: str | None = None) -> str:
+def build_review(
+    root: Path, *, agent: str | None = None, model: str | None = None, last: int | None = None, since: str | None = None
+) -> str:
     records = list_records(root)
+    filters = []
     if agent is not None:
         records = [r for r in records if (r.get("agent") or "unknown") == agent]
+        filters.append(f"agent {agent!r}")
+    if model is not None:
+        records = [r for r in records if model in (r.get("models") or [])]
+        filters.append(f"model {model!r}")
     if since:
         records = [r for r in records if str(r.get("started_at", "")) >= since]
     if last:
         records = records[:last]
     out = ["# shiftnote review", ""]
     if not records:
-        out.append("No sessions recorded yet." if agent is None else f"No sessions found for agent {agent!r}.")
+        out.append(f"No sessions found for {' and '.join(filters)}." if filters else "No sessions recorded yet.")
         return "\n".join(out) + "\n"
 
     evidence_by_session: dict[str, list[dict]] = {}

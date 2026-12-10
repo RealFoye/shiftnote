@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
     p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
+    p.add_argument("--model", help="only sessions matching this model name exactly (e.g. gpt-5.2)")
     p.add_argument("--last", type=int, help="only the latest N sessions")
     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
 
@@ -259,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "review":
-            sys.stdout.write(build_review(root, agent=args.agent, last=args.last, since=args.since))
+            sys.stdout.write(build_review(root, agent=args.agent, model=args.model, last=args.last, since=args.since))
             return 0
         ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
         if args.command == "brief":
