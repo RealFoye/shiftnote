@@ -1,0 +1,140 @@
+# shiftnote
+
+**给在多个 coding agent 之间来回交接的项目，配一份共享的工作记录。每个说法都附证据，每一条都写明是哪个 agent、哪个模型写的。**
+
+[English](README.md)
+
+现在一个项目会在 Claude Code、Codex、Antigravity 之间，以及 Claude、GPT、Gemini 各系列模型之间来回交接。项目文件夹每个 agent 都能看，但对话里发生的事，彼此看不到：
+
+- **试过什么**：新 agent 会把已经失败的尝试再做一遍。
+- **决定了什么、否决了什么**：包括用户在对话里拍板的事，比如"不要 Redis""用 SQLite 就行"。
+- **说法是不是真的**："试过 bcrypt，太慢"，真的吗？是在哪版代码上试的？
+- **谁做了什么**：哪个 agent、哪个模型改了东西、同意了什么、否决了什么，人来 review 时说不清。
+
+靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。
+
+## 怎么做的
+
+| | 内容 | 位置 | 谁来写 |
+|---|---|---|---|
+| **交接记录** | 决策（以及谁拍板的）、否决的方案、踩坑、发现与产物、卡点、下一步 | `HANDOFF.md` | agent，由 hook 提醒 |
+| **证据** | 命令、退出码、输出、当时的 commit，以及未提交改动的补丁 | `.shiftnote/evidence/` | 工具 |
+| **归属** | 每个会话的 agent、模型、提交，以及它在 HANDOFF.md 里新增和删除的条目 | `.shiftnote/sessions/` | 工具 |
+| **进度** | 检查结果，绑定 commit，下一个 agent 会重跑 | `.shiftnote/status.json` | 工具 |
+| **规则和目标** | 怎么构建和测试；项目要做成什么 | `AGENTS.md`、`GOALS.md` | 人 |
+
+hook 自动完成的事：
+
+- **开工**：agent 拿到一份简报。简报会重跑检查、和上次存档对比，列出每条记录的作者和证据，并标出可疑的地方。
+- **每条 shell 命令**：连同退出码和输出末尾，记在本机。`HANDOFF.md` 引用了某条命令的 ID，下次存档时它就会转成仓库里的证据。没被引用的命令不会离开本机。
+- **收工前**：提醒 agent 更新 `HANDOFF.md`，每次只提醒一次。触发条件有两个：提交了代码却没写交接；或者每过 10 轮对话。后一个条件保证纯讨论里拍板的事也会被记下。提醒里会列出它跑过的命令，方便直接引用。
+- **归属**：比较会话开始和结束时的 `HANDOFF.md`，就知道这个会话新增或删除了哪些条目，不需要 agent 自己署名。git 提交的作者仍然只有你。
+
+## 下一个 agent 会看到什么
+
+以下来自 `examples/demo.sh`：Claude Code 试了 bcrypt，记下决策，然后结束会话。Codex 开工时拿到的简报（有删节）：
+
+```
+## Recent sessions
+- 2026-12-10 04:44 · claude-code (claude-opus-5-5) · 1 commit(s) · +1 decisions · +1 rejected · +1 dead ends
+
+### Rejected (don't redo these without a new reason)
+- Redis session cache: rejected by the user, no extra services.
+  [by claude-code (claude-opus-5-5), 2026-12-10]
+### Dead ends (check the evidence before retrying)
+- bcrypt cost 14: too slow for the 300 ms budget [ev-bc1e60]. Reverted.
+  [by claude-code (claude-opus-5-5), 2026-12-10]
+  [ev-bc1e60: `BCRYPT_COST=14 python3 bench.py` -> exit 1 ("1.21 s per login, budget is 0.30 s") on 6c077ba, ...]
+```
+
+接着 Codex 没跑任何命令，就写下"argon2id 也慢"。人运行 `shiftnote review` 时，会按会话分开查看，这一条会被单独标出来："Dead end without evidence"。
+
+简报还会标出这些情况：
+
+- **CONTRADICTED**：上次存档时检查通过，现在同样的代码却失败了。
+- **REGRESSED**：上次存档时通过，代码改过之后失败了。
+- **没存档的提交**：上次存档之后又有提交。
+- **引用了不存在的证据**。
+- **被删掉的条目**：上一个会话删掉了交接条目。
+- **待确认的目标修改提议**。
+
+`shiftnote rerun <id>` 会重跑某条证据背后的命令，并对比结果。如果代码已经变了，它会告诉你怎么还原到当时的代码。
+
+## 快速开始
+
+需要 Python 3.11+ 和 git，没有其他依赖。
+
+```bash
+pip install git+https://github.com/RealFoye/shiftnote   # 还没发布到 PyPI
+cd your-project
+shiftnote init --lang zh        # 生成中文模板
+```
+
+然后给你用的每个 agent 装上 hook：
+
+```bash
+shiftnote install claude-code   # 写入 .claude/settings.json
+shiftnote install codex         # 写入 .codex/hooks.json，然后在 Codex 里用 /hooks 确认信任
+shiftnote install antigravity   # 写入 .agents/hooks.json
+```
+
+其他工具（Cursor 等）按 `init` 写进 `AGENTS.md` 的协议执行：用 `shiftnote brief --agent cursor --model gpt-5.2` 报上身份，用 `shiftnote run -- <命令>` 记录证据。
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `shiftnote init [--lang en\|zh]` | 生成 `GOALS.md`、`HANDOFF.md`、`.shiftnote/config.toml`，并在 `AGENTS.md` 里加入协议说明 |
+| `shiftnote brief [--agent A --model M]` | 开始一个会话：核对记录，输出 agent 需要知道的内容 |
+| `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
+| `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
+| `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
+| `shiftnote review [--last N] [--since 日期]` | 按会话列出谁做了什么，供人审阅 |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
+| `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
+| `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
+
+## 各家 agent 的支持情况
+
+2026-12-10 按各家官方 hook 文档核对过，并用模拟输入测试过。在真实 agent 里完整跑一遍，是下一个里程碑。
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| 开工简报 | 有 | 有 | 有 |
+| 记录 shell 命令 | 有，带退出码 | 有，退出码从输出里解析 | 有，只有退出状态，没有输出 |
+| 模型名 | 来自 SessionStart 或会话记录 | 每个 hook 都带 | 每个 hook 都带 |
+| 收工提醒 | 有 | 有 | 有 |
+| 禁止编辑 `.shiftnote/`（锁定时也包括目标文件） | 有 | 有（`apply_patch`） | 暂无 |
+
+## 目标锁定（可选）
+
+在 `.shiftnote/config.toml` 里设 `[goals] lock = true` 后，agent 只能*提议*修改目标。改 `GOALS.md`、改检查项、改受保护的测试（比如为了让测试通过而改松它），都会被标出来，直到人签字为止。
+
+## 隐私
+
+- 原始命令日志只存在 `.shiftnote/local/`，这个目录不进 git。
+- 只有被 `HANDOFF.md` 引用的证据，或者用 `shiftnote run` 主动记录的证据，才会进仓库。
+- 写入前会把常见的密钥格式打码。
+- 即便如此，推送公开仓库前，仍建议看一遍 `.shiftnote/evidence/`。
+
+## 不是什么
+
+- **不是记忆数据库**：没有服务器、索引或向量检索。需要的话可以看 [ai-memory](https://github.com/akitaonrails/ai-memory)、[agentmemory](https://github.com/rohitg00/agentmemory)、[Beads](https://github.com/steveyegge/beads)。
+- **不是规格驱动开发流程**：那是 [Spec Kit](https://github.com/github/spec-kit) 做的事。
+- **不是沙箱**：它让悄悄发生的偏离变得看得见，但拦不住存心绕过的 agent。
+- **不评判代码质量。**
+
+## 状态
+
+Alpha（v0.2）。还有两件事没做：
+
+1. **真实 agent**：还没在真实的 Claude Code、Codex、Antigravity 会话里完整跑过一遍。
+2. **值不值得用**：还不知道它是否比"一份普通交接文档，加上 AGENTS.md 里一句'先跑测试'"更好。接下来会做一个小实验来测：
+   - 交接说法里有多少是假的或没证据的；
+   - 后来的 agent 有多少次重复踩了同一个坑。
+
+   不管结果好坏，都会写在这里。
+
+## 许可证
+
+MIT

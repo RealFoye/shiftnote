@@ -1,0 +1,175 @@
+# shiftnote
+
+**A shared work record for projects that move between coding agents. Every claim has evidence behind it, and every entry shows which agent and which model wrote it.**
+
+[中文说明](README.zh-CN.md)
+
+A project now passes between Claude Code, Codex and Antigravity, and between Claude, GPT and Gemini models. Every agent can read the project folder. What none of them can see is what happened in the others' conversations:
+
+- **What was tried.** The next agent repeats the experiment that already failed.
+- **What was decided and ruled out**, including what the user settled in chat ("no Redis", "SQLite is fine").
+- **Whether a claim holds.** "Tried bcrypt, too slow": is that true? On what code?
+- **Who did what.** Which agent and which model made a change, agreed to something or rejected it. A human reviewer can't tell.
+
+Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks.
+
+## How it works
+
+| | What | Where | Written by |
+|---|---|---|---|
+| **Record** | Decisions (and who made them), rejected options, dead ends, findings, blockers, next steps | `HANDOFF.md` | agents, prompted by hooks |
+| **Evidence** | Commands with their exit code, output, the commit they ran on, and a patch of any uncommitted changes | `.shiftnote/evidence/` | the tool |
+| **Attribution** | Per session: agent, model(s), commits, handoff entries added or removed | `.shiftnote/sessions/` | the tool |
+| **Progress** | Check results tied to a commit, re-run by the next agent | `.shiftnote/status.json` | the tool |
+| **Rules and goals** | How to build and test; what the project is for | `AGENTS.md`, `GOALS.md` | humans |
+
+What the hooks do automatically:
+
+- **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious.
+- **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
+- **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them.
+- **Attribution:** comparing `HANDOFF.md` at the start and end of a session tells which entries that session added or removed. Agents never sign their own work. Git commits stay authored by you.
+
+## What the next agent sees
+
+From `examples/demo.sh`. Claude Code tries bcrypt, records the decisions, and stops. Codex starts with this brief (shortened):
+
+```
+## Recent sessions (`shiftnote review` for details)
+- 2026-12-10 04:44 · claude-code (claude-opus-5-5) · 1 commit(s) · +1 decisions · +1 rejected · +1 dead ends
+
+### Rejected (don't redo these without a new reason)
+- Redis session cache: rejected by the user, no extra services.
+  [by claude-code (claude-opus-5-5), 2026-12-10]
+### Dead ends (check the evidence before retrying)
+- bcrypt cost 14: too slow for the 300 ms budget [ev-bc1e60]. Reverted.
+  [by claude-code (claude-opus-5-5), 2026-12-10]
+  [ev-bc1e60: `BCRYPT_COST=14 python3 bench.py` -> exit 1 ("1.21 s per login, budget is 0.30 s") on 6c077ba, ...]
+### Decisions
+- SQLite, not Postgres: the user's call, it runs on one machine.
+  [by claude-code (claude-opus-5-5), 2026-12-10]
+```
+
+Codex then writes "argon2id: also slow" without running anything. The human's `shiftnote review` shows each session separately and flags that entry:
+
+```
+## 2026-12-10 04:44–04:44 · codex (gpt-5.2-codex)
+### Dead ends
+- argon2id: also slow.
+### Check these
+- Dead end without evidence: argon2id: also slow.
+```
+
+The brief also flags these:
+
+- **CONTRADICTED**: a check passed at the last save but fails now on the same code.
+- **REGRESSED**: a check passed at the last save and fails now after the code changed.
+- **Unsaved commits**: work committed after the last save.
+- **Cited evidence that doesn't exist.**
+- **Removed entries**: handoff entries the previous session deleted.
+- **Pending proposals**: goal changes waiting for the user.
+
+`shiftnote rerun <id>` re-runs the command behind a piece of evidence and compares the result. If the code has changed since, it prints how to restore the exact code the evidence was recorded on.
+
+## Quick start
+
+Requires Python 3.11+ and git. No other dependencies.
+
+```bash
+pip install git+https://github.com/RealFoye/shiftnote   # PyPI release pending
+cd your-project
+shiftnote init                  # --lang zh for Chinese templates
+```
+
+Then install the hooks for each agent you use:
+
+```bash
+shiftnote install claude-code   # .claude/settings.json
+shiftnote install codex         # .codex/hooks.json; then trust the hooks with /hooks in Codex
+shiftnote install antigravity   # .agents/hooks.json
+```
+
+Other agents (Cursor and so on) follow the protocol block that `init` writes into `AGENTS.md`. They identify themselves with `shiftnote brief --agent cursor --model gpt-5.2` and record evidence with `shiftnote run -- <command>`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `shiftnote init [--lang en\|zh]` | Create `GOALS.md`, `HANDOFF.md`, `.shiftnote/config.toml`, and the protocol block in `AGENTS.md` |
+| `shiftnote brief [--agent A --model M]` | Start a session: verify the record and print what the agent needs to know |
+| `shiftnote run -- <command>` | Run a command and record the result as evidence; prints an evidence ID |
+| `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
+| `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
+| `shiftnote review [--last N] [--since DATE]` | Who did what, session by session, for a human reviewer |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
+| `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
+| `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
+
+## Agent support
+
+Checked against each agent's hook documentation on 2026-12-10, and tested with simulated payloads. A full run inside each real agent is the next milestone.
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Brief at session start | yes | yes | yes |
+| Shell commands recorded | yes, with exit codes | yes; exit code parsed from the output | yes; exit status only, no output |
+| Model name | from SessionStart or the transcript | in every hook | in every hook |
+| Handoff reminder before stopping | yes | yes | yes |
+| Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
+
+## Configuration
+
+```toml
+# .shiftnote/config.toml
+[[check]]
+name = "tests"
+run = "python3 -m pytest -q"
+# timeout = 300, when = ["brief", "save"]; use ["save"] for slow checks
+
+[handoff]
+require_update = "on-commit"   # or "on-change" / "never"
+remind_after_turns = 10        # 0 = off
+
+[goals]
+lock = false                   # true: GOALS.md, checks and [protect] files need `shiftnote approve`
+
+[protect]
+files = []                     # with the lock on: e.g. ["tests/acceptance/*"]
+```
+
+The **goal lock** is optional. With it on, agents can only *propose* goal changes. Editing `GOALS.md`, the checks, or a protected test (weakening a test to make it pass) is flagged until a human approves it.
+
+## Privacy
+
+- The raw command log stays in `.shiftnote/local/`, which is git-ignored.
+- Only evidence that `HANDOFF.md` cites, or that you record with `shiftnote run`, goes into the repo.
+- Common credential formats are redacted from commands and output before they are written.
+- Still, review `.shiftnote/evidence/` before pushing a public repository.
+
+## What it is not
+
+- **Not a memory database:** no server, index or embeddings. See [ai-memory](https://github.com/akitaonrails/ai-memory), [agentmemory](https://github.com/rohitg00/agentmemory) or [Beads](https://github.com/steveyegge/beads).
+- **Not a spec workflow:** see [Spec Kit](https://github.com/github/spec-kit).
+- **Not a sandbox:** it makes silent drift visible. It can't stop a determined agent.
+- **Not a judge of code quality.**
+
+## Status
+
+Alpha (v0.2). Two things are still open:
+
+1. **Real agents.** It has not yet been run end to end inside real Claude Code, Codex and Antigravity sessions.
+2. **Is it worth it?** We don't yet know whether it does better than a plain handoff file plus a line in `AGENTS.md` saying "run the tests first". A small experiment will measure:
+   - how often handoff claims are false or unbacked;
+   - how often a later agent repeats a dead end.
+
+   The results will go here, whichever way they turn out.
+
+## Related work
+
+- Anthropic, [Effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents).
+- Claim checkers such as [handoff-check](https://github.com/ek-projects/handoff-check) and [AgentProof](https://github.com/bzwei58/agentproof).
+- Test-tampering guards such as [assertguard](https://github.com/Jackzigen/assertguard).
+
+## License
+
+MIT
