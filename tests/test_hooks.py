@@ -264,3 +264,17 @@ def test_hooks_do_nothing_outside_initialised_repos(tmp_path):
 def test_bad_payload_falls_back_to_cwd(repo, monkeypatch, stdin):
     monkeypatch.chdir(repo)
     assert run_hook("claude-code", "pre-tool-use", stdin) is None
+
+
+def test_edits_credit_the_editing_session_at_once(repo):
+    unlock_goals(repo)
+    claude(repo, "session-start")
+    handle("antigravity", "session-start", {"workspacePaths": [str(repo)], "conversationId": "ag1"})
+    append_handoff(repo, "antigravity: document --model")
+    # Antigravity's edit_file fires its PostToolUse right away, before anyone else's hook can notice.
+    edit = {"name": "edit_file", "args": {"Path": "HANDOFF.md"}}
+    handle("antigravity", "post-tool-use", {"workspacePaths": [str(repo)], "conversationId": "ag1", "toolCall": edit})
+    claude(repo, "post-tool-use", tool_name="Bash", tool_input={"command": "make test"}, tool_response={"stdout": ""})
+    states = {s["agent"]: s for s in all_states(repo)}
+    assert states["antigravity"]["handoff_added"] == {"next": ["- antigravity: document --model"]}
+    assert not states["claude-code"].get("handoff_added")

@@ -42,7 +42,10 @@ def claude_code_hooks(cmd: str) -> dict[str, list[dict]]:
     return {
         "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
         "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [_handler(cmd, a, "pre-tool-use")]}],
-        "PostToolUse": [{"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}],
+        # Edits fire too, so a handoff change is credited to the session that made it straight away.
+        "PostToolUse": [
+            {"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}
+        ],
         "PostToolUseFailure": [{"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60)]}],
         "Stop": [{"hooks": [_handler(cmd, a, "stop", 900)]}],
     }
@@ -53,7 +56,7 @@ def codex_hooks(cmd: str) -> dict[str, list[dict]]:
     return {
         "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
         "PreToolUse": [{"matcher": "apply_patch|Edit|Write", "hooks": [_handler(cmd, a, "pre-tool-use", 60)]}],
-        "PostToolUse": [{"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}],
+        "PostToolUse": [{"matcher": "Bash|apply_patch|Edit|Write", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}],
         "Stop": [{"hooks": [_handler(cmd, a, "stop", 900)]}],
     }
 
@@ -64,7 +67,9 @@ def antigravity_hooks(cmd: str) -> dict:
     a = "antigravity"
     return {
         "SessionStart": [_handler(cmd, a, "session-start", 900)],
-        "PostToolUse": [{"matcher": "run_command", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}],
+        "PostToolUse": [
+            {"matcher": "run_command|edit_file|write_file", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}
+        ],
         "Stop": [_handler(cmd, a, "stop", 900)],
     }
 

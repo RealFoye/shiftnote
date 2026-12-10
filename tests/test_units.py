@@ -124,7 +124,7 @@ def test_install_codex_and_antigravity(tmp_path):
     install_codex(tmp_path)
     install_codex(tmp_path)
     hooks = json.loads((tmp_path / ".codex/hooks.json").read_text())["hooks"]
-    assert [g["matcher"] for g in hooks["PostToolUse"]] == ["Bash"]
+    assert [g["matcher"] for g in hooks["PostToolUse"]] == ["Bash|apply_patch|Edit|Write"]
     assert hooks["PreToolUse"][0]["hooks"][0]["command"] == "shiftnote hook codex pre-tool-use"
 
 
