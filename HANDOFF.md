@@ -13,7 +13,7 @@
 
 - 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
-- M2 对照实验：对照组是"普通 HANDOFF.md 加一句先跑测试"，实验组是 shiftnote；跑 10–20 条跨 agent 的交接链。指标：说法失实率、无证据说法的比例、B 误信的次数、重复踩坑的次数、完成率和花费。结果不管好坏都写进 README。
+- M2 对照实验：方案见 docs/experiment.zh-CN.md。先跑试点（8 个 agent 会话），再跑正式实验（96 个）。开跑前要作者确认两件事：额度，以及能否在实验临时仓库里给 `codex exec` 加 `--dangerously-bypass-hook-trust`。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
