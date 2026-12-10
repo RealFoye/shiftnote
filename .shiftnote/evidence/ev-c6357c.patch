@@ -1,0 +1,1097 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+new file mode 100644
+index 0000000..43c994c
+--- /dev/null
++++ b/CLAUDE.md
+@@ -0,0 +1 @@
++@AGENTS.md
+diff --git a/README.md b/README.md
+index 4345758..0460041 100644
+--- a/README.md
++++ b/README.md
+@@ -100,11 +100,21 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
+ | `shiftnote run -- <command>` | Run a command and record the result as evidence; prints an evidence ID |
+ | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
+ | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
+-| `shiftnote review [--last N] [--since DATE]` | Who did what, session by session, for a human reviewer |
++| `shiftnote review [--agent NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` matches the recorded agent name exactly. |
+ | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
+ | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
+ | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
+ 
++Filtering `shiftnote review` by agent:
++
++```bash
++shiftnote review --agent codex                          # exact match on the recorded agent name
++shiftnote review --agent claude-code --last 5           # latest 5 sessions from claude-code
++shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
++```
++
++`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--agent` and `--since` filter sessions before `--last` is applied.
++
+ ## Agent support
+ 
+ Checked against each agent's hook documentation on 2026-12-10, and tested with simulated payloads. A full run inside each real agent is the next milestone.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 2e16dad..68b3ad5 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -89,11 +89,21 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
+ | `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
+ | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
+ | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
+-| `shiftnote review [--last N] [--since 日期]` | 按会话列出谁做了什么，供人审阅 |
++| `shiftnote review [--agent 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 精确匹配记录中的 agent 名称 |
+ | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
+ | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
+ | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
+ 
++按 agent 筛选 `shiftnote review`：
++
++```bash
++shiftnote review --agent codex                          # 精确匹配记录中的 agent 名称
++shiftnote review --agent claude-code --last 5           # 只看 claude-code 最近 5 次会话
++shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
++```
++
++`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--agent` 和 `--since` 会在 `--last` 之前生效。
++
+ ## 各家 agent 的支持情况
+ 
+ 2026-12-10 按各家官方 hook 文档核对过，并用模拟输入测试过。在真实 agent 里完整跑一遍，是下一个里程碑。
+diff --git a/src/shiftnote/agents.py b/src/shiftnote/agents.py
+index bfd5b28..c6a410e 100644
+--- a/src/shiftnote/agents.py
++++ b/src/shiftnote/agents.py
+@@ -7,6 +7,7 @@ Antigravity (antigravity.google/docs/hooks).
+ 
+ from __future__ import annotations
+ 
++import json
+ import re
+ from dataclasses import dataclass, field
+ from pathlib import Path
+@@ -71,6 +72,66 @@ def model_from_transcript(path: str | None) -> str | None:
+     return models[-1] if models else None
+ 
+ 
++_EXIT_KEY = re.compile(r'"exit_?code"\s*:\s*(-?\d+)', re.I)
++_OUTPUT_KEYS = ("output", "stdout", "stderr", "aggregated_output", "formatted_output")
++
++
++def _json_fragments(text: str, limit: int = 20) -> list[object]:
++    """JSON values embedded in text, e.g. a result object after an "Output:" line."""
++    decoder, found, pos = json.JSONDecoder(), [], 0
++    while len(found) < limit:
++        starts = [i for i in (text.find("{", pos), text.find("[", pos)) if i >= 0]
++        if not starts:
++            break
++        start = min(starts)
++        try:
++            value, end = decoder.raw_decode(text, start)
++        except json.JSONDecodeError:
++            pos = start + 1
++            continue
++        if isinstance(value, (dict, list)):
++            found.append(value)
++        pos = end
++    return found
++
++
++def tool_result(response: object) -> tuple[int | None, str]:
++    """Exit code and command output from a tool response of unknown shape (Codex reports JSON inside text)."""
++    code: int | None = None
++    outputs: list[str] = []
++    texts: list[str] = []
++
++    def walk(value: object, depth: int = 0) -> None:
++        nonlocal code
++        if depth > 8:
++            return
++        if isinstance(value, dict):
++            for key in ("exit_code", "exitCode"):
++                if isinstance(value.get(key), int) and not isinstance(value.get(key), bool):
++                    code = value[key]
++            for key, item in value.items():
++                if key in _OUTPUT_KEYS and isinstance(item, str) and item.strip()[:1] not in ("{", "["):
++                    outputs.append(item)
++                else:
++                    walk(item, depth + 1)
++        elif isinstance(value, list):
++            for item in value:
++                walk(item, depth + 1)
++        elif isinstance(value, str):
++            fragments = _json_fragments(value)
++            for fragment in fragments:
++                walk(fragment, depth + 1)
++            if not fragments:
++                texts.append(value)
++            if code is None:
++                match = _EXIT_KEY.search(value)
++                code = int(match.group(1)) if match else _exit_from_text(value)
++
++    walk(response)
++    output = "\n".join(o for o in outputs if o) or "\n".join(t for t in texts if t)
++    return code, output
++
++
+ _PATCH_PATH = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
+ 
+ 
+@@ -157,14 +218,7 @@ class Codex(Adapter):
+         elif tool == "Bash":
+             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
+             if event == "post-tool-use":
+-                response = payload.get("tool_response")
+-                inp.output = _text(response)
+-                code = None
+-                if isinstance(response, dict):
+-                    for key in ("exit_code", "exitCode"):
+-                        if isinstance(response.get(key), int):
+-                            code = response[key]
+-                inp.exit_code = code if code is not None else _exit_from_text(inp.output)
++                inp.exit_code, inp.output = tool_result(payload.get("tool_response"))
+         return inp
+ 
+ 
+diff --git a/src/shiftnote/brief.py b/src/shiftnote/brief.py
+index bcbe6e2..c6f07f3 100644
+--- a/src/shiftnote/brief.py
++++ b/src/shiftnote/brief.py
+@@ -221,7 +221,20 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+     if sections.get("proposals"):
+         attention.append("HANDOFF.md has goal change proposals waiting for the user. Raise them.")
+ 
+-    out: list[str] = ["# shiftnote brief", "", "## Needs attention"]
++    out: list[str] = ["# shiftnote brief", ""]
++    if session:
++        models = ", ".join(session.get("models") or []) or "model unknown"
++        who = f"{session.get('agent')} ({models})"
++        if session.get("session_id"):
++            out += [f"This session is recorded as {who} through shiftnote hooks. Shell commands are logged "
++                    "automatically; you don't need --agent or --model.", ""]  # fmt: skip
++        elif session.get("agent") in (None, "unknown"):
++            out += ["This session's agent is unknown. Run `shiftnote brief --agent <tool> --model <model>` so your "
++                    "work is attributed to you.", ""]  # fmt: skip
++        else:
++            out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
++                    "`shiftnote run -- <command>`.", ""]  # fmt: skip
++    out.append("## Needs attention")
+     out += [f"- {item}" for item in attention] or ["- Nothing unusual: the checks agree with the last save."]
+ 
+     out += ["", _goals_heading(goal_diff)]
+diff --git a/src/shiftnote/cli.py b/src/shiftnote/cli.py
+index 28caf8c..95dbe75 100644
+--- a/src/shiftnote/cli.py
++++ b/src/shiftnote/cli.py
+@@ -18,7 +18,7 @@ from .install import INSTALLERS, install_git_hook
+ from .record import capture, needs_save, save
+ from .review import build_review
+ from .scaffold import init
+-from .session import Identity, current_session, identity_from_env, write_record
++from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
+ 
+ NOT_A_TTY = (
+     "shiftnote approve must be run by a human in an interactive terminal.\n"
+@@ -62,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
+     _who(p)
+ 
+     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
++    p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
+     p.add_argument("--last", type=int, help="only the latest N sessions")
+     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
+ 
+@@ -167,7 +168,9 @@ def cmd_run(root: Path, parts: list[str], ident: Identity | None) -> int:
+         print("shiftnote run: give a command, e.g. `shiftnote run -- pytest -q`", file=sys.stderr)
+         return 2
+     cur = current_session(root, ident)
++    observe(root, cur)
+     code, rec = run_and_record(root, cur, command)
++    save_state(root, cur)
+     print(f"\nshiftnote: recorded evidence {rec['id']} (exit {code}). Cite it in HANDOFF.md as [{rec['id']}].",
+           file=sys.stderr)  # fmt: skip
+     return code
+@@ -179,8 +182,10 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
+         print(f"shiftnote: no evidence {eid} (only evidence cited in HANDOFF.md and saved is kept).", file=sys.stderr)
+         return 2
+     cur = current_session(root, ident)
++    observe(root, cur)
+     print(f"shiftnote: re-running {eid}: {summary(old)}", file=sys.stderr)
+     code, new = run_and_record(root, cur, old.get("command", ""), source="shiftnote rerun", extra={"reruns": eid})
++    save_state(root, cur)
+     same_result = code == old.get("exit_code")
+     state = capture(root)
+     same_code = state.tree == old.get("tree") or (not old.get("dirty") and state.head == old.get("commit"))
+@@ -204,6 +209,7 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
+ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
+     cfg = load_config(root)
+     cur = current_session(root, ident)
++    observe(root, cur)
+     promoted = promote_cited(root)
+     status = None
+     if not if_needed or needs_save(root, cfg):
+@@ -216,6 +222,9 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
+         print("shiftnote: code unchanged since the last save; checks not re-run.")
+     if promoted:
+         print(f"shiftnote: kept cited evidence {', '.join(promoted)}")
++    if status is not None:
++        cur["handoff_changes_since_save"] = 0
++    save_state(root, cur)
+     record = write_record(root, cur, status=status)
+     if record:
+         added = sum(len(v) for v in record["handoff"]["added"].values())
+@@ -248,10 +257,15 @@ def main(argv: list[str] | None = None) -> int:
+         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
+         return 2
+ 
+-    ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
+     try:
++        if args.command == "review":
++            sys.stdout.write(build_review(root, agent=args.agent, last=args.last, since=args.since))
++            return 0
++        ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
+         if args.command == "brief":
+             cur = current_session(root, ident)
++            observe(root, cur)
++            save_state(root, cur)
+             sys.stdout.write(build_brief(root, load_config(root), run=not args.no_run, session=cur))
+             return 0
+         if args.command == "run":
+@@ -260,9 +274,6 @@ def main(argv: list[str] | None = None) -> int:
+             return cmd_rerun(root, args.id, ident)
+         if args.command == "save":
+             return cmd_save(root, if_needed=args.if_needed, ident=ident)
+-        if args.command == "review":
+-            sys.stdout.write(build_review(root, last=args.last, since=args.since))
+-            return 0
+         if args.command == "approve":
+             return cmd_approve(root, args.message)
+         if args.command == "check":
+diff --git a/src/shiftnote/config.py b/src/shiftnote/config.py
+index 34ed860..fb70f49 100644
+--- a/src/shiftnote/config.py
++++ b/src/shiftnote/config.py
+@@ -14,7 +14,6 @@ STATUS_PATH = f"{STATE_DIR}/status.json"
+ EVIDENCE_DIR = f"{STATE_DIR}/evidence"
+ SESSIONS_DIR = f"{STATE_DIR}/sessions"
+ LOCAL_DIR = f"{STATE_DIR}/local"  # machine-local, git-ignored: the current session and raw command logs
+-CURRENT_PATH = f"{LOCAL_DIR}/current.json"
+ COMMANDS_DIR = f"{LOCAL_DIR}/commands"
+ GOALS_PATH = "GOALS.md"
+ HANDOFF_PATH = "HANDOFF.md"
+diff --git a/src/shiftnote/evidence.py b/src/shiftnote/evidence.py
+index cc4f7c2..3eca3f4 100644
+--- a/src/shiftnote/evidence.py
++++ b/src/shiftnote/evidence.py
+@@ -39,26 +39,34 @@ _READ_ONLY = {
+ }  # fmt: skip
+ _READ_ONLY_GIT = {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "ls-files", "config", "blame",
+                   "describe", "shortlog", "reflog", "tag", "stash", "fetch"}  # fmt: skip
+-_SEGMENTS = re.compile(r"\|\||&&|[|;&\n]")
++_SEPARATORS = {"&&", "||", "|", ";", "&", "|&", ";;"}
+ 
+ 
+-def _first_words(segment: str) -> list[str]:
++def _segments(command: str) -> list[list[str]]:
++    """Words of each simple command in a shell line; operators inside quotes don't split."""
++    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
++    lexer.whitespace_split = True
+     try:
+-        words = shlex.split(segment, posix=True)
+-    except ValueError:
+-        words = segment.split()
+-    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):  # leading VAR=value assignments
+-        words = words[1:]
+-    return words
++        tokens = list(lexer)
++    except ValueError:  # unbalanced quotes: judge the line as a whole
++        return [command.split()]
++    segments: list[list[str]] = [[]]
++    for token in tokens:
++        if token in _SEPARATORS:
++            segments.append([])
++        else:
++            segments[-1].append(token)
++    return [seg for seg in segments if seg]
+ 
+ 
+ def is_trivial(command: str) -> bool:
+     """True when every part of a shell command just reads or navigates."""
+-    segments = [s.strip() for s in _SEGMENTS.split(command) if s.strip()]
++    segments = _segments(command)
+     if not segments:
+         return True
+-    for segment in segments:
+-        words = _first_words(segment)
++    for words in segments:
++        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):  # leading VAR=value assignments
++            words = words[1:]
+         if not words:
+             continue
+         name = os.path.basename(words[0])
+@@ -102,12 +110,21 @@ def _base(cur: dict, root: Path, *, command: str, exit_code: int | None, output:
+ 
+ 
+ def record_command(
+-    root: Path, cur: dict, *, command: str, exit_code: int | None, output: str, source: str
++    root: Path,
++    cur: dict,
++    *,
++    command: str,
++    exit_code: int | None,
++    output: str,
++    source: str,
++    model: str | None = None,
+ ) -> dict | None:
+     """Log a shell command an agent ran (machine-local). Returns None for read-only commands."""
+     if not command.strip() or is_trivial(command):
+         return None
+     rec = _base(cur, root, command=command, exit_code=exit_code, output=output, source=source)
++    if model:
++        rec["model"] = model  # the model the agent reported with this very command
+     path = root / COMMANDS_DIR / f"{cur['key']}.jsonl"
+     path.parent.mkdir(parents=True, exist_ok=True)
+     with path.open("a", encoding="utf-8") as fh:
+diff --git a/src/shiftnote/gitutil.py b/src/shiftnote/gitutil.py
+index f66fbef..8384fbd 100644
+--- a/src/shiftnote/gitutil.py
++++ b/src/shiftnote/gitutil.py
+@@ -71,7 +71,9 @@ def snapshot_tree(root: Path) -> str:
+     with tempfile.TemporaryDirectory(prefix="shiftnote-") as tmp:
+         tmp_index = Path(tmp) / "index"
+         if index.is_file():
+-            shutil.copyfile(index, tmp_index)
++            # copy2 keeps the index's mtime. Git trusts cached file stats only for files older than the index
++            # file, so a fresh mtime on the copy would hide same-size edits made in the second of the last write.
++            shutil.copy2(index, tmp_index)
+         env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
+         git(root, "add", "-A", env=env)
+         return git(root, "write-tree", env=env).strip()
+diff --git a/src/shiftnote/hooks.py b/src/shiftnote/hooks.py
+index 720a6f2..d5e455b 100644
+--- a/src/shiftnote/hooks.py
++++ b/src/shiftnote/hooks.py
+@@ -13,14 +13,14 @@ import sys
+ from pathlib import Path
+ 
+ from . import gitutil
+-from .agents import ADAPTERS, HookInput
++from .agents import ADAPTERS, HookInput, model_from_transcript
+ from .brief import build_brief
+-from .config import GOALS_PATH, HANDOFF_PATH, STATE_DIR, Config, is_initialized, load_config
++from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
+ from .evidence import local_commands, promote_cited, record_command
+ from .goals import checks_trusted, diff_goals, is_goal_path
+ from .handoff import cited, read
+-from .record import WorkState, base_ref, capture, changed_since, file_hash, load_status, needs_save, save, work_changes
+-from .session import Identity, current_session, save_current, start_session, write_record
++from .record import WorkState, base_ref, capture, changed_since, load_status, needs_save, save, work_changes
++from .session import SESSION_ENV, Identity, add_model, current_session, observe, save_state, start_session, write_record
+ 
+ ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
+ LIST_COMMANDS = 15
+@@ -98,44 +98,53 @@ def stop_message(root: Path, cur: dict, why: str, *, optional: bool) -> str:
+     return "\n".join(lines)
+ 
+ 
+-def stop(root: Path, cfg: Config, inp: HookInput) -> str | None:
++def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
+     """Returns a message that makes the agent continue, or None after saving the record."""
+-    cur = current_session(root, Identity(inp.agent, inp.session_id, inp.model))
++    changed_handoff = observe(root, cur)
+     if cfg.lock_goals and not checks_trusted(cfg, diff_goals(root, cfg)):
++        save_state(root, cur)
+         write_record(root, cur)  # don't run unapproved check commands unattended; the next brief reports it
+         return None
+ 
+     state = capture(root)
+-    handoff_now = file_hash(root, HANDOFF_PATH)
+-    if handoff_now != cur.get("handoff_seen"):
+-        cur["handoff_seen"], cur["turns_since_handoff"] = handoff_now, 0
+-    else:
+-        cur["turns_since_handoff"] = cur.get("turns_since_handoff", 0) + 1
++    cur["turns_since_handoff"] = 0 if changed_handoff else cur.get("turns_since_handoff", 0) + 1
+ 
+     why, optional = None, False
+     if cfg.require_update != "never":
+         changes = pending_work(root, cfg, cur, state)
+-        status = load_status(root)
+-        baseline_handoff = status.get("handoff_sha256") if status else cur.get("handoff_sha256")
+-        if changes and handoff_now == baseline_handoff:
++        if changes and not cur.get("handoff_changes_since_save"):
+             what = "Work was committed" if cfg.require_update == "on-commit" else "Work changed"
+-            why = f"{what} since the last save ({len(changes)} file(s)) and {HANDOFF_PATH} has not been updated."
++            why = (
++                f"{what} since the last save ({len(changes)} file(s)) and this session has not updated {HANDOFF_PATH}."
++            )
+     if why is None and cfg.remind_after_turns and cur["turns_since_handoff"] >= cfg.remind_after_turns:
+         why = f"{HANDOFF_PATH} has not been updated in the last {cur['turns_since_handoff']} turns."
+         optional = True
+ 
+     if why and not inp.stop_active and inp.may_continue:
+         cur["turns_since_handoff"] = 0
+-        save_current(root, cur)
++        save_state(root, cur)
+         return stop_message(root, cur, why, optional=optional)
+ 
+-    save_current(root, cur)
+     promote_cited(root)
+     status = save(root, cfg, session=cur["key"])[0] if needs_save(root, cfg, state) else None
++    if status is not None:
++        cur["handoff_changes_since_save"] = 0
++    save_state(root, cur)
+     write_record(root, cur, status=status)
+     return None
+ 
+ 
++def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
++    """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
++    try:
++        path = root / LOCAL_DIR / "payloads" / f"{agent}-{event}.json"
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2)[:200_000], encoding="utf-8")
++    except OSError:
++        pass
++
++
+ def handle(agent: str, event: str, payload: dict) -> dict | None:
+     adapter = ADAPTERS[agent]
+     inp = adapter.parse(event, payload)
+@@ -145,31 +154,47 @@ def handle(agent: str, event: str, payload: dict) -> dict | None:
+         return adapter.nothing()
+     if root is None or not is_initialized(root):
+         return adapter.nothing()
++    _keep_payload(root, agent, event, payload)
+     cfg = load_config(root)
+     ident = Identity(inp.agent, inp.session_id, inp.model)
+ 
+-    if event == "session-start":
+-        return adapter.context(build_brief(root, cfg, session=start_session(root, ident)))
+     if event == "pre-tool-use":
+         reason = guard(root, cfg, inp)
+         return adapter.deny(reason) if reason else adapter.nothing()
++
++    cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
++    if not cur.get("models") and inp.transcript_path and agent == "claude-code":
++        add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
++
++    if event == "session-start":
++        _export_session(cur)
++        save_state(root, cur)
++        return adapter.context(build_brief(root, cfg, session=cur))
+     if event in ("post-tool-use", "post-tool-use-failure"):
++        observe(root, cur)
+         if inp.tool_kind == "shell" and inp.command:
+-            record_command(
+-                root,
+-                current_session(root, ident),
+-                command=inp.command,
+-                exit_code=inp.exit_code,
+-                output=inp.output,
+-                source=f"hook:{agent}",
+-            )
++            record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
++                           source=f"hook:{agent}", model=inp.model)  # fmt: skip
++        save_state(root, cur)
+         return adapter.nothing()
+     if event == "stop":
+-        message = stop(root, cfg, inp)
++        message = stop(root, cfg, inp, cur)
+         return adapter.block_stop(message) if message else adapter.nothing()
+     return adapter.nothing()
+ 
+ 
++def _export_session(cur: dict) -> None:
++    """Claude Code sources $CLAUDE_ENV_FILE into its shell, so `shiftnote run` there knows its session."""
++    env_file = os.environ.get("CLAUDE_ENV_FILE")
++    if not env_file:
++        return
++    try:
++        with open(env_file, "a", encoding="utf-8") as fh:
++            fh.write(f"export {SESSION_ENV}={cur['key']}\n")
++    except OSError:
++        pass
++
++
+ def run_hook(agent: str, event: str, stdin_text: str) -> str | None:
+     """Handle one hook call. Returns the JSON to print, if any."""
+     try:
+diff --git a/src/shiftnote/review.py b/src/shiftnote/review.py
+index e217b50..b04602d 100644
+--- a/src/shiftnote/review.py
++++ b/src/shiftnote/review.py
+@@ -11,20 +11,23 @@ from .session import label, list_records
+ ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
+ 
+ 
+-def build_review(root: Path, *, last: int | None = None, since: str | None = None) -> str:
++def build_review(root: Path, *, agent: str | None = None, last: int | None = None, since: str | None = None) -> str:
+     records = list_records(root)
++    if agent is not None:
++        records = [r for r in records if (r.get("agent") or "unknown") == agent]
+     if since:
+         records = [r for r in records if str(r.get("started_at", "")) >= since]
+     if last:
+         records = records[:last]
++    out = ["# shiftnote review", ""]
++    if not records:
++        out.append("No sessions recorded yet." if agent is None else f"No sessions found for agent {agent!r}.")
++        return "\n".join(out) + "\n"
++
+     evidence_by_session: dict[str, list[dict]] = {}
+     for rec in all_evidence(root):
+         evidence_by_session.setdefault(rec.get("session") or "", []).append(rec)
+ 
+-    out = ["# shiftnote review", ""]
+-    if not records:
+-        out.append("No sessions recorded yet.")
+-        return "\n".join(out) + "\n"
+     out.append(
+         f"{len(records)} session(s), newest first. Entries are attributed by comparing HANDOFF.md at the "
+         "start and end of each session; evidence is recorded by the tool, not written by the agent."
+diff --git a/src/shiftnote/scaffold.py b/src/shiftnote/scaffold.py
+index 46a3543..fed056c 100644
+--- a/src/shiftnote/scaffold.py
++++ b/src/shiftnote/scaffold.py
+@@ -129,7 +129,8 @@ This project keeps its working memory in the repo, so any agent or model can pic
+ stopped, and a human can review who did what.
+ 
+ - **Before you start:** run `shiftnote brief` and read it. Don't trust earlier claims the brief doesn't \
+-confirm. Without shiftnote hooks, say who you are: `shiftnote brief --agent <tool> --model <model>`.
++confirm. It also says whether hooks are recording your session; if not, say who you are: \
++`shiftnote brief --agent <tool> --model <model>`.
+ - **Back claims with evidence:** run commands whose result matters (tests, benchmarks, reproductions) as \
+ `shiftnote run -- <command>`. It records the exit code, the output and the code it ran on, and prints an \
+ evidence ID. With hooks installed, shell commands are also recorded automatically.
+@@ -146,8 +147,8 @@ add a proposal under "Goal change proposals" and tell the user. Never weaken a t
+ 
+ 这个项目的工作记忆存在仓库里：任何 agent、任何模型都能接着上一个往下做，人也能审阅谁做了什么。
+ 
+-- **开工前**：运行 `shiftnote brief` 并读完。brief 没有确认的说法，不要相信。没装 shiftnote hook 的工具，\
+-要报上自己是谁：`shiftnote brief --agent <工具> --model <模型>`。
++- **开工前**：运行 `shiftnote brief` 并读完。brief 没有确认的说法，不要相信。brief 会说明 hook 有没有在记录这次\
++会话；没有的话，要报上自己是谁：`shiftnote brief --agent <工具> --model <模型>`。
+ - **用证据说话**：结果重要的命令（测试、性能测量、复现问题）用 `shiftnote run -- <命令>` 来跑。它会记下退出码、\
+ 输出和当时的代码，并给出证据 ID。装了 hook 的话，shell 命令也会自动记录。
+ - **边做边写 `HANDOFF.md`**：决策（谁拍板的，用户还是你，为什么）、否决的方案（谁否的，为什么）、踩坑（什么\
+diff --git a/src/shiftnote/session.py b/src/shiftnote/session.py
+index a312007..16236e6 100644
+--- a/src/shiftnote/session.py
++++ b/src/shiftnote/session.py
+@@ -1,9 +1,13 @@
+ """Sessions: which agent and which model did what, recorded by the tool for human review.
+ 
+-The current session lives in ``.shiftnote/local/current.json`` (machine-local). Its public record,
+-``.shiftnote/sessions/<key>.json``, travels with the repo and lists the session's commits and the
+-HANDOFF.md entries it added or removed. Attribution comes from comparing HANDOFF.md at the start of
+-the session with what it holds now, so agents never have to sign their own entries.
++Each agent session keeps its own machine-local state in ``.shiftnote/local/sessions/``, so agents working
++side by side never overwrite each other. Its public record, ``.shiftnote/sessions/<key>.json``, travels
++with the repo.
++
++Attribution is by observation. ``.shiftnote/local/seen.json`` holds the HANDOFF.md entries and the HEAD
++last seen by any session. Whenever a session's hook (or a shiftnote command it runs) fires, anything new
++since then (handoff entries added or removed, commits made) is credited to that session. Changes that
++happen before a session starts, such as a human editing HANDOFF.md, are credited to no one.
+ """
+ 
+ from __future__ import annotations
+@@ -16,15 +20,17 @@ from datetime import UTC, datetime, timedelta
+ from pathlib import Path
+ 
+ from . import gitutil, handoff
+-from .config import CURRENT_PATH, HANDOFF_PATH, SESSIONS_DIR
+-from .record import capture, file_hash
+-from .util import load_json, now_iso, write_json
++from .config import LOCAL_DIR, SESSIONS_DIR
++from .record import capture
++from .util import load_json, now_iso, sha256, write_json
+ 
+ AGENT_ENV = "SHIFTNOTE_AGENT"
+ MODEL_ENV = "SHIFTNOTE_MODEL"
++SESSION_ENV = "SHIFTNOTE_SESSION"  # set in the agent's shell where the harness allows it (Claude Code)
++STATES = f"{LOCAL_DIR}/sessions"
++SEEN = f"{LOCAL_DIR}/seen.json"
+ MAX_COMMITS = 50
+-# A current session untouched for this long is not reused for unidentified commands: they may come from
+-# a different agent that did not say who it is.
++# A session untouched for this long is not reused for commands that don't say who runs them.
+ STALE_AFTER = timedelta(hours=2)
+ 
+ 
+@@ -53,32 +59,51 @@ def _key(ident: Identity, started: datetime) -> str:
+     return f"{started:%Y%m%d-%H%M%S}-{_slug(ident.agent)}-{sid}"
+ 
+ 
+-def load_current(root: Path) -> dict | None:
+-    return load_json(root / CURRENT_PATH)
++# --- local session state -----------------------------------------------------------------
+ 
+ 
+-def save_current(root: Path, cur: dict) -> None:
+-    write_json(root / CURRENT_PATH, cur)
++def save_state(root: Path, st: dict) -> None:
++    st["touched_at"] = now_iso()
++    write_json(root / STATES / f"{st['key']}.json", st)
+ 
+ 
+-def add_model(cur: dict, model: str | None) -> bool:
+-    if model and model not in cur.setdefault("models", []):
+-        cur["models"].append(model)
++def load_state(root: Path, key: str) -> dict | None:
++    return load_json(root / STATES / f"{key}.json") if re.fullmatch(r"[\w.-]+", key) else None
++
++
++def all_states(root: Path) -> list[dict]:
++    """Local session states, most recently active first."""
++    directory = root / STATES
++    states = [s for p in directory.glob("*.json") if (s := load_json(p))] if directory.is_dir() else []
++    return sorted(states, key=lambda s: s.get("touched_at") or "", reverse=True)
++
++
++def _fresh(st: dict) -> bool:
++    try:
++        touched = datetime.fromisoformat(str(st.get("touched_at") or st.get("started_at")))
++    except ValueError:
++        return False
++    return datetime.now(UTC) - touched < STALE_AFTER
++
++
++def add_model(st: dict, model: str | None) -> bool:
++    if model and model not in st.setdefault("models", []):
++        st["models"].append(model)
+         return True
+     return False
+ 
+ 
+ def start_session(root: Path, ident: Identity) -> dict:
+-    """Begin a session, or continue it if the same agent session is resuming."""
+-    cur = load_current(root)
+-    if cur and ident.session_id and (cur.get("agent"), cur.get("session_id")) == (ident.agent, ident.session_id):
+-        if add_model(cur, ident.model):
+-            save_current(root, cur)
+-        return cur
++    """Begin a session, or resume it if this agent session already has state."""
++    if ident.session_id:
++        for st in all_states(root):
++            if (st.get("agent"), st.get("session_id")) == (ident.agent, ident.session_id):
++                add_model(st, ident.model)
++                save_state(root, st)
++                return st
+     state = capture(root)
+     started = datetime.now(UTC)
+-    handoff_hash = file_hash(root, HANDOFF_PATH)
+-    cur = {
++    st = {
+         "key": _key(ident, started),
+         "agent": ident.agent,
+         "session_id": ident.session_id,
+@@ -86,47 +111,43 @@ def start_session(root: Path, ident: Identity) -> dict:
+         "started_at": started.isoformat(timespec="milliseconds"),
+         "head": state.head,
+         "tree": state.tree,
+-        "handoff_sha256": handoff_hash,
+-        "handoff_entries": handoff.all_entries(handoff.read(root)),
+-        "handoff_seen": handoff_hash,
++        "commits": [],
++        "handoff_added": {},
++        "handoff_removed": {},
++        "handoff_changes_since_save": 0,
+         "turns_since_handoff": 0,
+-        "touched_at": started.isoformat(timespec="seconds"),
+     }
+-    save_current(root, cur)
+-    return cur
+-
+-
+-def _fresh(cur: dict) -> bool:
+-    try:
+-        touched = datetime.fromisoformat(str(cur.get("touched_at") or cur.get("started_at")))
+-    except ValueError:
+-        return False
+-    return datetime.now(UTC) - touched < STALE_AFTER
+-
+-
+-def _touch(root: Path, cur: dict) -> dict:
+-    cur["touched_at"] = now_iso()
+-    save_current(root, cur)
+-    return cur
++    observe(root, st, attribute=False)  # what changed before this session started is not its work
++    save_state(root, st)
++    return st
+ 
+ 
+ def current_session(root: Path, ident: Identity | None = None) -> dict:
+-    """The session to attribute work to.
++    """The session to credit work to.
+ 
+-    Hooks identify their session, so a different agent session starts a new record. Commands run by hand
+-    reuse the current session only while it is fresh and, if they name an agent, only the same agent.
++    Hooks name their session. A shiftnote command run in an agent's shell uses $SHIFTNOTE_SESSION when the
++    harness set it, else the most recently active session (of the named agent, if one is named), as long as
++    it is fresh. A session its hooks identified keeps the model they report: what an agent says about itself
++    on the command line ("gpt-6") is less exact than what its harness reports ("gpt-6.2-sol").
+     """
+-    cur = load_current(root)
+-    if cur is not None:
+-        if ident is None:
+-            if _fresh(cur):
+-                return _touch(root, cur)
+-        elif cur.get("agent") == ident.agent and (
+-            cur.get("session_id") == ident.session_id if ident.session_id else _fresh(cur)
+-        ):
+-            add_model(cur, ident.model)
+-            return _touch(root, cur)
+-    return start_session(root, ident or Identity())
++    if ident is not None and ident.session_id:
++        return start_session(root, ident)
++    env_key = os.environ.get(SESSION_ENV)
++    st = load_state(root, env_key) if env_key else None
++    if st is None or (ident is not None and st.get("agent") != ident.agent):
++        st = next(
++            (s for s in all_states(root) if _fresh(s) and (ident is None or s.get("agent") == ident.agent)),
++            None,
++        )
++    if st is None:
++        return start_session(root, ident or Identity())
++    if ident is not None and not st.get("session_id"):
++        add_model(st, ident.model)
++    save_state(root, st)
++    return st
++
++
++# --- attribution by observation ----------------------------------------------------------
+ 
+ 
+ def _commits(root: Path, start: str | None, head: str | None) -> list[dict]:
+@@ -139,35 +160,83 @@ def _commits(root: Path, start: str | None, head: str | None) -> list[dict]:
+     return [dict(zip(("sha", "subject"), line.split("\x1f", 1), strict=False)) for line in out.splitlines() if line]
+ 
+ 
++def _credit(st: dict, added: dict[str, list[str]], removed: dict[str, list[str]]) -> int:
++    plus = st.setdefault("handoff_added", {})
++    minus = st.setdefault("handoff_removed", {})
++    count = 0
++    for key, items in added.items():
++        mine = plus.setdefault(key, [])
++        known = {handoff.normalize(e) for e in mine}
++        for entry in items:
++            if handoff.normalize(entry) not in known:
++                mine.append(entry)
++                count += 1
++    for key, items in removed.items():
++        mine = plus.get(key, [])
++        for entry in items:
++            match = next((m for m in mine if handoff.normalize(m) == handoff.normalize(entry)), None)
++            if match is not None:
++                mine.remove(match)  # added and removed again within this session: nothing to report
++            else:
++                minus.setdefault(key, []).append(entry)
++            count += 1
++    for table in (plus, minus):
++        for key in [k for k, v in table.items() if not v]:
++            del table[key]
++    return count
++
++
++def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
++    """Credit to this session what changed since any session last looked. Returns the handoff changes."""
++    text = handoff.read(root)
++    entries = handoff.all_entries(text)
++    digest = sha256(text.encode())
++    head = gitutil.head(root)
++    seen = load_json(root / SEEN)
++    count = 0
++    if seen is not None and attribute:
++        if seen.get("handoff_sha256") != digest:
++            added, removed = handoff.diff_entries(seen.get("entries") or {}, entries)
++            count = _credit(st, added, removed)
++        if head and head != seen.get("head"):
++            known = {c["sha"] for c in st.get("commits", [])}
++            new = [c for c in _commits(root, seen.get("head"), head) if c["sha"] not in known]
++            st["commits"] = new + st.get("commits", [])
++    write_json(root / SEEN, {"handoff_sha256": digest, "entries": entries, "head": head})
++    st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
++    return count
++
++
++# --- public records ----------------------------------------------------------------------
++
++
+ def record_path(root: Path, key: str) -> Path:
+     return root / SESSIONS_DIR / f"{key}.json"
+ 
+ 
+-def write_record(root: Path, cur: dict, *, status: dict | None = None) -> dict | None:
++def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict | None:
+     """Refresh the session's public record. Sessions that did nothing leave no file."""
+-    path = record_path(root, cur["key"])
++    path = record_path(root, st["key"])
+     existing = load_json(path) or {}
+-    head = gitutil.head(root)
+-    added, removed = handoff.diff_entries(cur.get("handoff_entries") or {}, handoff.all_entries(handoff.read(root)))
+     record = {
+         "version": 1,
+-        "key": cur["key"],
+-        "agent": cur.get("agent"),
+-        "session_id": cur.get("session_id"),
+-        "models": cur.get("models", []),
+-        "started_at": cur.get("started_at"),
++        "key": st["key"],
++        "agent": st.get("agent"),
++        "session_id": st.get("session_id"),
++        "models": st.get("models", []),
++        "started_at": st.get("started_at"),
+         "last_seen_at": now_iso(),
+-        "start_commit": cur.get("head"),
+-        "end_commit": head,
+-        "commits": _commits(root, cur.get("head"), head),
+-        "handoff": {"added": added, "removed": removed},
++        "start_commit": st.get("head"),
++        "end_commit": gitutil.head(root),
++        "commits": st.get("commits", []),
++        "handoff": {"added": st.get("handoff_added") or {}, "removed": st.get("handoff_removed") or {}},
+         "checks": existing.get("checks"),
+     }
+     if status is not None:
+         record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
+         record["saved_at"] = status.get("saved_at")
+-    active = record["commits"] or added or removed or record["checks"] or path.exists()
+-    if not active:
++    active = record["commits"] or record["handoff"]["added"] or record["handoff"]["removed"] or record["checks"]
++    if not (active or path.exists()):
+         return None
+     write_json(path, record)
+     return record
+diff --git a/tests/test_brief.py b/tests/test_brief.py
+index 479c2f6..1388820 100644
+--- a/tests/test_brief.py
++++ b/tests/test_brief.py
+@@ -6,7 +6,7 @@ from shiftnote.brief import build_brief
+ from shiftnote.config import STATUS_PATH, load_config
+ from shiftnote.goals import approve
+ from shiftnote.record import needs_save, save
+-from shiftnote.session import current_session, load_current
++from shiftnote.session import all_states, current_session
+ 
+ 
+ def brief(repo):
+@@ -108,7 +108,7 @@ def test_dead_ends_are_shown(repo):
+ 
+ def test_session_marker_is_local(repo):
+     current_session(repo)
+-    assert load_current(repo)["head"] == git(repo, "rev-parse", "HEAD").strip()
++    assert all_states(repo)[0]["head"] == git(repo, "rev-parse", "HEAD").strip()
+     assert ".shiftnote/local" not in git(repo, "status", "--porcelain", "--untracked-files=all")
+ 
+ 
+diff --git a/tests/test_evidence.py b/tests/test_evidence.py
+index c6b5f64..0af64be 100644
+--- a/tests/test_evidence.py
++++ b/tests/test_evidence.py
+@@ -11,7 +11,7 @@ from shiftnote.config import load_config
+ from shiftnote.evidence import is_trivial, load_evidence, promote_cited, record_command
+ from shiftnote.hooks import handle
+ from shiftnote.review import build_review
+-from shiftnote.session import Identity, current_session, start_session, write_record
++from shiftnote.session import Identity, all_states, current_session, observe, start_session, write_record
+ from shiftnote.util import redact
+ 
+ 
+@@ -85,6 +85,11 @@ def test_rerun_unknown_id(repo):
+         ("sed -i s/a/b/ f.txt", False),
+         ("git commit -m x", False),
+         ("npm test | tail -5", False),
++        ("rg -n 'def |agent|worktree' src", True),
++        ("sed -n '1,230p' tests/x.py && rg -n 'a|b' src", True),
++        ("echo 'x' > out.txt && python -c 'print(1)'", False),
++        ("pytest -q 'tests/a b.py'", False),
++        ("unbalanced 'quote", False),
+     ],
+ )
+ def test_trivial_commands(command, trivial):
+@@ -143,6 +148,7 @@ def test_brief_flags_removed_entries(repo):
+     cur = start_session(repo, Identity("codex", "cccc3333", "gpt-5.2"))
+     path = repo / "HANDOFF.md"
+     path.write_text(path.read_text().replace("- Tried caching; races.\n", ""))
++    observe(repo, cur)
+     write_record(repo, cur)
+     text = build_brief(repo, load_config(repo))
+     assert "The last session (codex (gpt-5.2)) removed 1 HANDOFF.md entry: Tried caching; races." in text
+@@ -162,6 +168,35 @@ def test_review_lists_who_did_what(repo):
+     assert json.loads(next((repo / ".shiftnote/sessions").glob("*codex*.json")).read_text())["agent"] == "codex"
+ 
+ 
++@pytest.mark.parametrize(
++    ("args", "sessions"),
++    [
++        (["--agent", "cursor"], ["cursor-new", "cursor-old"]),
++        (["--agent", "cursor", "--last", "1"], ["cursor-new"]),
++        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"]),
++        (["--agent", "cur"], []),
++    ],
++)
++def test_review_filters_sessions_by_agent(repo, args, sessions):
++    for sid, agent, model, date in [
++        ("cursor-old", "cursor", "model-one", "2026-06-01"),
++        ("cursor-new", "cursor", "model-two", "2026-06-02"),
++        ("nightly", "cursor-nightly", "model-two", "2026-06-03"),
++    ]:
++        write(
++            repo,
++            f".shiftnote/sessions/{sid}.json",
++            json.dumps({"key": sid, "agent": agent, "models": [model], "started_at": f"{date}T10:00:00+00:00"}),
++        )
++
++    proc = shiftnote(repo, "review", *args)
++    assert proc.returncode == 0, proc.stderr
++    shown = [line.split("`")[1] for line in proc.stdout.splitlines() if line.startswith("session `")]
++    assert shown == sessions
++    if not sessions:
++        assert "No sessions found for agent 'cur'." in proc.stdout
++
++
+ def test_no_patch_before_the_first_commit(tmp_path):
+     from conftest import git
+ 
+@@ -172,3 +207,58 @@ def test_no_patch_before_the_first_commit(tmp_path):
+     proc = shiftnote(tmp_path, "run", "true")
+     rec = load_evidence(tmp_path, evidence_id(proc.stderr))
+     assert "patch" not in rec and "no commit yet" in rec["patch_skipped"]
++
++
++def test_hook_models_win_over_self_reported_ones(repo):
++    unlock_goals(repo)
++    handle("codex", "session-start", {"cwd": str(repo), "session_id": "c1", "model": "gpt-6.2-sol"})
++    cur = current_session(repo, Identity("codex", None, "gpt-6"))  # e.g. `shiftnote save --agent codex --model gpt-6`
++    assert cur["models"] == ["gpt-6.2-sol"]
++    handle("codex", "post-tool-use", {"cwd": str(repo), "session_id": "c1", "model": "gpt-6.3-sol",
++                                      "tool_name": "Bash", "tool_input": {"command": "make test"},
++                                      "tool_response": '{"exit_code": 0, "output": "ok"}'})  # fmt: skip
++    from shiftnote.evidence import local_commands
++
++    assert local_commands(repo)[-1]["model"] == "gpt-6.3-sol"
++
++
++def test_brief_says_how_the_session_is_recorded(repo):
++    hooked = build_brief(repo, load_config(repo), session={"agent": "codex", "session_id": "c1", "models": ["gpt-6"]})
++    assert "recorded as codex (gpt-6) through shiftnote hooks" in hooked
++    unknown = build_brief(repo, load_config(repo), session={"agent": "unknown", "models": []})
++    assert "agent is unknown" in unknown
++
++
++def test_side_by_side_agents_keep_their_own_sessions_and_credit(repo):
++    unlock_goals(repo)
++
++    def ev(agent, sid, event, **extra):
++        return handle(agent, event, {"cwd": str(repo), "session_id": sid, **extra})
++
++    ev("claude-code", "cc1", "session-start", model="claude-opus-5-5")
++    ev("codex", "cx1", "session-start", model="gpt-6.2-sol")
++    append_handoff(repo, "codex: add rate limiting")
++    ev("codex", "cx1", "post-tool-use", model="gpt-6.2-sol", tool_name="Bash", tool_input={"command": "make test"},
++       tool_response='{"exit_code": 0, "output": "ok"}')  # fmt: skip
++    append_handoff(repo, "claude: cache tokens")
++    write(repo, "src.txt", "cc\n")
++    commit_all(repo, "Cache tokens")
++    ev("claude-code", "cc1", "stop", stop_hook_active=True)
++    ev("codex", "cx1", "stop", stop_hook_active=True)
++
++    states = {s["agent"]: s for s in all_states(repo)}
++    assert len(all_states(repo)) == 2  # no fragmenting into extra sessions
++    assert states["codex"]["handoff_added"] == {"next": ["- codex: add rate limiting"]}
++    assert states["claude-code"]["handoff_added"] == {"next": ["- claude: cache tokens"]}
++    assert [c["subject"] for c in states["claude-code"]["commits"]] == ["Cache tokens"]
++    assert states["codex"]["commits"] == []
++
++
++def test_edits_made_before_a_session_starts_are_credited_to_no_one(repo):
++    unlock_goals(repo)
++    handle("codex", "session-start", {"cwd": str(repo), "session_id": "cx1"})
++    handle("codex", "stop", {"cwd": str(repo), "session_id": "cx1", "stop_hook_active": True})
++    append_handoff(repo, "written by a human between sessions")
++    handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "cc1"})
++    handle("claude-code", "stop", {"cwd": str(repo), "session_id": "cc1", "stop_hook_active": True})
++    assert all(not s.get("handoff_added") for s in all_states(repo))
+diff --git a/tests/test_hooks.py b/tests/test_hooks.py
+index 19d9ae7..24b43e1 100644
+--- a/tests/test_hooks.py
++++ b/tests/test_hooks.py
+@@ -8,7 +8,7 @@ from shiftnote.evidence import local_commands
+ from shiftnote.goals import approve
+ from shiftnote.hooks import handle, run_hook
+ from shiftnote.record import load_status, save
+-from shiftnote.session import load_current
++from shiftnote.session import all_states
+ 
+ SID = "11111111-2222-3333-4444-555555555555"
+ 
+@@ -119,7 +119,7 @@ def test_commit_without_handoff_is_blocked(repo):
+     commit_all(repo, "feature")
+     result = claude(repo, "stop")
+     assert blocked(result)
+-    assert "HANDOFF.md has not been updated" in result["reason"]
++    assert "this session has not updated HANDOFF.md" in result["reason"]
+     assert "by whom (the user or you)" in result["reason"]
+ 
+ 
+@@ -200,7 +200,7 @@ def test_turn_reminder_catches_talk_only_sessions(repo):
+     assert claude(repo, "stop") is None  # the counter starts over after a reminder
+     append_handoff(repo, "user decided: no Redis")
+     assert claude(repo, "stop") is None
+-    assert load_current(repo)["turns_since_handoff"] == 0
++    assert all_states(repo)[0]["turns_since_handoff"] == 0
+ 
+ 
+ def test_first_stop_uses_the_session_start(repo):
+diff --git a/tests/test_units.py b/tests/test_units.py
+index e2a8534..ae2df08 100644
+--- a/tests/test_units.py
++++ b/tests/test_units.py
+@@ -133,3 +133,46 @@ def test_sections_include_rejected_and_findings():
+     assert zh == {"rejected": "- Redis", "findings": "- doc at x"}
+     en = parse_sections("## Rejected\n- Redis\n## Findings\n- doc at x\n")
+     assert en == zh
++
++
++def test_snapshot_sees_same_second_same_size_edits(tmp_path):
++    """Regression: copying the index with a fresh mtime made git trust stale stats (racy git)."""
++    import subprocess
++    import time
++
++    from shiftnote.gitutil import snapshot_tree
++
++    def git(*args):
++        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
++
++    git("init", "-q")
++    time.sleep(1.01 - time.time() % 1)  # start just after a second boundary
++    (tmp_path / "src.txt").write_text("v1\n")
++    git("add", "-A")
++    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")
++    (tmp_path / "src.txt").write_text("v2\n")  # same size, same second as the commit
++    time.sleep(1.1)  # the snapshot happens a second later
++    assert snapshot_tree(tmp_path) != git("rev-parse", "HEAD^{tree}").strip()
++
++
++def test_codex_tool_results_in_the_shapes_seen_in_practice():
++    import json
++
++    from shiftnote.agents import tool_result
++
++    inner = [
++        {
++            "status": "fulfilled",
++            "value": {"chunk_id": "554fe4", "exit_code": 1, "output": "1 file would be reformatted"},
++        }
++    ]
++    # The shape Codex shows the model: text items, the result JSON inside the second one.
++    items = [{"type": "input_text", "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"},
++             {"type": "input_text", "text": json.dumps(inner)}]  # fmt: skip
++    assert tool_result(items) == (1, "1 file would be reformatted")
++    # The same flattened into one string.
++    assert tool_result("Script completed\nOutput:\n" + json.dumps(inner)) == (1, "1 file would be reformatted")
++    # A command still running in a background session has no exit code yet.
++    assert tool_result('{"chunk_id": "c37c0a", "session_id": 30441, "output": ""}')[0] is None
++    assert tool_result({"exit_code": 0, "stdout": "ok"}) == (0, "ok")
++    assert tool_result("Exit code: 2\nboom")[0] == 2

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "key": "20261210-045755-codex-01a25e50",
+  "agent": "codex",
+  "session_id": "01a25e50-2fc5-7373-8500-2860ed0f2d43",
+  "models": [
+    "gpt-6.2-sol",
+    "gpt-6"
+  ],
+  "started_at": "2026-12-10T04:57:55.198+00:00",
+  "last_seen_at": "2026-12-10T05:05:36+00:00",
+  "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "end_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "commits": [],
+  "handoff": {
+    "added": {
+      "decisions": [
+        "- 用户要求给 `shiftnote review` 加 `--agent` 并补测试。Codex 采用记录中的 agent 名称精确匹配，以兼容手动登记的名称。日期和 agent 筛选先于 `--last`，让数量限制针对符合条件的会话。"
+      ],
+      "findings": [
+        "- `review --agent` 的 CLI 回归测试覆盖同一 agent 的不同模型、自定义名称精确匹配、无匹配，以及和 `--last`、`--since` 组合使用。全量验证命令见 [ev-7bedd1]。",
+        "- 开工简报曾报告既有的 `test_on_change_policy_blocks_uncommitted_work` 失败，定向重跑 [ev-ee3cc9] 和加入筛选功能后的全量验证 [ev-7bedd1] 均未复现。"
+      ]
+    },
+    "removed": {}
+  },
+  "checks": {
+    "tests": "pass",
+    "lint": "pass"
+  }
+}

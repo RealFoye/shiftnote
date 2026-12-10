@@ -1,0 +1,207 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+new file mode 100644
+index 0000000..43c994c
+--- /dev/null
++++ b/CLAUDE.md
+@@ -0,0 +1 @@
++@AGENTS.md
+diff --git a/README.md b/README.md
+index 4345758..0460041 100644
+--- a/README.md
++++ b/README.md
+@@ -100,11 +100,21 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
+ | `shiftnote run -- <command>` | Run a command and record the result as evidence; prints an evidence ID |
+ | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
+ | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
+-| `shiftnote review [--last N] [--since DATE]` | Who did what, session by session, for a human reviewer |
++| `shiftnote review [--agent NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` matches the recorded agent name exactly. |
+ | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
+ | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
+ | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
+ 
++Filtering `shiftnote review` by agent:
++
++```bash
++shiftnote review --agent codex                          # exact match on the recorded agent name
++shiftnote review --agent claude-code --last 5           # latest 5 sessions from claude-code
++shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
++```
++
++`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--agent` and `--since` filter sessions before `--last` is applied.
++
+ ## Agent support
+ 
+ Checked against each agent's hook documentation on 2026-12-10, and tested with simulated payloads. A full run inside each real agent is the next milestone.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 2e16dad..68b3ad5 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -89,11 +89,21 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
+ | `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
+ | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
+ | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
+-| `shiftnote review [--last N] [--since 日期]` | 按会话列出谁做了什么，供人审阅 |
++| `shiftnote review [--agent 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 精确匹配记录中的 agent 名称 |
+ | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
+ | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
+ | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
+ 
++按 agent 筛选 `shiftnote review`：
++
++```bash
++shiftnote review --agent codex                          # 精确匹配记录中的 agent 名称
++shiftnote review --agent claude-code --last 5           # 只看 claude-code 最近 5 次会话
++shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
++```
++
++`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--agent` 和 `--since` 会在 `--last` 之前生效。
++
+ ## 各家 agent 的支持情况
+ 
+ 2026-12-10 按各家官方 hook 文档核对过，并用模拟输入测试过。在真实 agent 里完整跑一遍，是下一个里程碑。
+diff --git a/src/shiftnote/cli.py b/src/shiftnote/cli.py
+index 28caf8c..ed312ed 100644
+--- a/src/shiftnote/cli.py
++++ b/src/shiftnote/cli.py
+@@ -62,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
+     _who(p)
+ 
+     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
++    p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
+     p.add_argument("--last", type=int, help="only the latest N sessions")
+     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
+ 
+@@ -248,8 +249,11 @@ def main(argv: list[str] | None = None) -> int:
+         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
+         return 2
+ 
+-    ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
+     try:
++        if args.command == "review":
++            sys.stdout.write(build_review(root, agent=args.agent, last=args.last, since=args.since))
++            return 0
++        ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
+         if args.command == "brief":
+             cur = current_session(root, ident)
+             sys.stdout.write(build_brief(root, load_config(root), run=not args.no_run, session=cur))
+@@ -260,9 +264,6 @@ def main(argv: list[str] | None = None) -> int:
+             return cmd_rerun(root, args.id, ident)
+         if args.command == "save":
+             return cmd_save(root, if_needed=args.if_needed, ident=ident)
+-        if args.command == "review":
+-            sys.stdout.write(build_review(root, last=args.last, since=args.since))
+-            return 0
+         if args.command == "approve":
+             return cmd_approve(root, args.message)
+         if args.command == "check":
+diff --git a/src/shiftnote/hooks.py b/src/shiftnote/hooks.py
+index 720a6f2..0accf61 100644
+--- a/src/shiftnote/hooks.py
++++ b/src/shiftnote/hooks.py
+@@ -15,7 +15,7 @@ from pathlib import Path
+ from . import gitutil
+ from .agents import ADAPTERS, HookInput
+ from .brief import build_brief
+-from .config import GOALS_PATH, HANDOFF_PATH, STATE_DIR, Config, is_initialized, load_config
++from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
+ from .evidence import local_commands, promote_cited, record_command
+ from .goals import checks_trusted, diff_goals, is_goal_path
+ from .handoff import cited, read
+@@ -136,6 +136,16 @@ def stop(root: Path, cfg: Config, inp: HookInput) -> str | None:
+     return None
+ 
+ 
++def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
++    """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
++    try:
++        path = root / LOCAL_DIR / "payloads" / f"{agent}-{event}.json"
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2)[:200_000], encoding="utf-8")
++    except OSError:
++        pass
++
++
+ def handle(agent: str, event: str, payload: dict) -> dict | None:
+     adapter = ADAPTERS[agent]
+     inp = adapter.parse(event, payload)
+@@ -145,6 +155,7 @@ def handle(agent: str, event: str, payload: dict) -> dict | None:
+         return adapter.nothing()
+     if root is None or not is_initialized(root):
+         return adapter.nothing()
++    _keep_payload(root, agent, event, payload)
+     cfg = load_config(root)
+     ident = Identity(inp.agent, inp.session_id, inp.model)
+ 
+diff --git a/src/shiftnote/review.py b/src/shiftnote/review.py
+index e217b50..b04602d 100644
+--- a/src/shiftnote/review.py
++++ b/src/shiftnote/review.py
+@@ -11,20 +11,23 @@ from .session import label, list_records
+ ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
+ 
+ 
+-def build_review(root: Path, *, last: int | None = None, since: str | None = None) -> str:
++def build_review(root: Path, *, agent: str | None = None, last: int | None = None, since: str | None = None) -> str:
+     records = list_records(root)
++    if agent is not None:
++        records = [r for r in records if (r.get("agent") or "unknown") == agent]
+     if since:
+         records = [r for r in records if str(r.get("started_at", "")) >= since]
+     if last:
+         records = records[:last]
++    out = ["# shiftnote review", ""]
++    if not records:
++        out.append("No sessions recorded yet." if agent is None else f"No sessions found for agent {agent!r}.")
++        return "\n".join(out) + "\n"
++
+     evidence_by_session: dict[str, list[dict]] = {}
+     for rec in all_evidence(root):
+         evidence_by_session.setdefault(rec.get("session") or "", []).append(rec)
+ 
+-    out = ["# shiftnote review", ""]
+-    if not records:
+-        out.append("No sessions recorded yet.")
+-        return "\n".join(out) + "\n"
+     out.append(
+         f"{len(records)} session(s), newest first. Entries are attributed by comparing HANDOFF.md at the "
+         "start and end of each session; evidence is recorded by the tool, not written by the agent."
+diff --git a/tests/test_evidence.py b/tests/test_evidence.py
+index c6b5f64..7e96913 100644
+--- a/tests/test_evidence.py
++++ b/tests/test_evidence.py
+@@ -162,6 +162,35 @@ def test_review_lists_who_did_what(repo):
+     assert json.loads(next((repo / ".shiftnote/sessions").glob("*codex*.json")).read_text())["agent"] == "codex"
+ 
+ 
++@pytest.mark.parametrize(
++    ("args", "sessions"),
++    [
++        (["--agent", "cursor"], ["cursor-new", "cursor-old"]),
++        (["--agent", "cursor", "--last", "1"], ["cursor-new"]),
++        (["--agent", "cursor", "--since", "2026-06-02"], ["cursor-new"]),
++        (["--agent", "cur"], []),
++    ],
++)
++def test_review_filters_sessions_by_agent(repo, args, sessions):
++    for sid, agent, model, date in [
++        ("cursor-old", "cursor", "model-one", "2026-06-01"),
++        ("cursor-new", "cursor", "model-two", "2026-06-02"),
++        ("nightly", "cursor-nightly", "model-two", "2026-06-03"),
++    ]:
++        write(
++            repo,
++            f".shiftnote/sessions/{sid}.json",
++            json.dumps({"key": sid, "agent": agent, "models": [model], "started_at": f"{date}T10:00:00+00:00"}),
++        )
++
++    proc = shiftnote(repo, "review", *args)
++    assert proc.returncode == 0, proc.stderr
++    shown = [line.split("`")[1] for line in proc.stdout.splitlines() if line.startswith("session `")]
++    assert shown == sessions
++    if not sessions:
++        assert "No sessions found for agent 'cur'." in proc.stdout
++
++
+ def test_no_patch_before_the_first_commit(tmp_path):
+     from conftest import git
+ 

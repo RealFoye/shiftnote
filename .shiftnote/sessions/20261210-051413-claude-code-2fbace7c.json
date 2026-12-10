@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "key": "20261210-051413-claude-code-2fbace7c",
+  "agent": "claude-code",
+  "session_id": "2fbace7c-0ca0-48b7-9179-a0bb0c1c7a06",
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "started_at": "2026-12-10T05:14:13.929+00:00",
+  "last_seen_at": "2026-12-10T05:29:47+00:00",
+  "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "end_commit": "f347f59db77bc1838a0a87583b5f4ccf6e7a38a0",
+  "commits": [
+    {
+      "sha": "f347f59db77bc1838a0a87583b5f4ccf6e7a38a0",
+      "subject": "Fix what the first real run with Claude Code, Codex and Antigravity found"
+    },
+    {
+      "sha": "09ce2cb17824260fecc281df97ab908986fd583f",
+      "subject": "Show how to filter review by agent in the READMEs"
+    },
+    {
+      "sha": "a59415ac539ea328c2a871655981441af2afa19b",
+      "subject": "Add --agent to shiftnote review"
+    }
+  ],
+  "handoff": {
+    "added": {
+      "dead_ends": [
+        "- 工作区快照复制 git 索引时没保留时间戳，git 因此信任了过期的文件状态，同一秒内、大小不变的改动会被漏记。Codex 开工时报的 `test_on_change_policy_blocks_uncommitted_work` 偶发失败就是它。复现：原做法 6 次漏 6 次，保留时间戳后 0 次 [ev-ed5fcb]。已修，回归测试 [ev-c6357c]。",
+        "- 只有一个\"当前会话\"标记：Claude Code 和 Antigravity 同时在仓库里工作时互相抢，会话被拆成多段，Antigravity 写的交接条目没记到它名下。已改成每个会话各自一份状态，谁的 hook 先看到改动就记给谁；会话开始前的改动不记给任何人。回归测试 [ev-c6357c]。",
+        "- Codex 的退出码按文档猜成 `Exit code: N` 文本，实际是嵌在输出 JSON 里的 `\"exit_code\"` 字段，试用中 13 条命令有 12 条记成\"未知\"。已按实际格式解析，回归测试 [ev-c6357c]。",
+        "- 引号里的 `|` 被当成管道拆开，`rg 'a|b'` 这类只读命令被误记成了证据候选。已改用 shlex 分词。",
+        "- Codex 照 AGENTS.md 手动传了 `--model gpt-6`，盖过了 hook 给的准确名称 `gpt-6.2-sol`。已改成 hook 报的模型优先，简报也会告诉 agent 它已经被 hook 记录，不用再传 `--agent`/`--model`。"
+      ],
+      "findings": [
+        "- 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。",
+        "- 上面\"在 README.md 和 README.zh-CN.md 的命令说明下方补充了……\"那条是 antigravity（gemini-4-neon-high）写的，因为并发 bug 没记到它名下。",
+        "- 每家 hook 最近一次的原始数据保存在本机 `.shiftnote/local/payloads/`（不进 git），用来对照真实格式。"
+      ],
+      "next": [
+        "- 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。"
+      ]
+    },
+    "removed": {
+      "next": [
+        "- 在真实的 Claude Code、Codex、Antigravity 里各跑一次完整交接。三家的 hook 只按官方文档用模拟输入测过，真实 payload 可能有出入，尤其是：Codex 的 PostToolUse 输出里怎么写退出码；Antigravity 的 Stop 字段。"
+      ]
+    }
+  },
+  "checks": {
+    "tests": "pass",
+    "lint": "pass"
+  },
+  "saved_at": "2026-12-10T05:29:47+00:00"
+}

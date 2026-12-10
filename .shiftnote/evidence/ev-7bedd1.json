@@ -1,0 +1,25 @@
+{
+  "id": "ev-7bedd1",
+  "command": ".venv/bin/python -m pytest -q && .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 67%]\n...................................                                      [100%]\n107 passed in 20.40s\nAll checks passed!\n25 files already formatted",
+  "recorded_at": "2026-12-10T05:04:46+00:00",
+  "commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "tree": "33c898143e260ca038536c873950d38422a18a67",
+  "agent": "codex",
+  "model": "gpt-6",
+  "session": "20261210-045755-codex-01a25e50",
+  "source": "shiftnote run",
+  "duration": 20.58,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-7bedd1.patch",
+  "changed_files": [
+    "CLAUDE.md",
+    "README.md",
+    "README.zh-CN.md",
+    "src/shiftnote/cli.py",
+    "src/shiftnote/review.py",
+    "tests/test_evidence.py"
+  ]
+}

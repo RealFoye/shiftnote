@@ -1,0 +1,26 @@
+{
+  "id": "ev-4588f0",
+  "command": ".venv/bin/python -m pytest -q && .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 67%]\n...................................                                      [100%]\n107 passed in 19.10s\nAll checks passed!\n25 files already formatted",
+  "recorded_at": "2026-12-10T05:09:19+00:00",
+  "commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "tree": "bd8b04dda29977f40e0c67fb476bd1dd9a04c929",
+  "agent": "claude-code",
+  "model": null,
+  "session": "20261210-050844-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 19.24,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-4588f0.patch",
+  "changed_files": [
+    "CLAUDE.md",
+    "README.md",
+    "README.zh-CN.md",
+    "src/shiftnote/cli.py",
+    "src/shiftnote/hooks.py",
+    "src/shiftnote/review.py",
+    "tests/test_evidence.py"
+  ]
+}

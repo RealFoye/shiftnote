@@ -1,0 +1,20 @@
+{
+  "id": "ev-ee3cc9",
+  "command": ".venv/bin/python -m pytest -q tests/test_hooks.py::test_on_change_policy_blocks_uncommitted_work",
+  "exit_code": 0,
+  "output_tail": ".                                                                        [100%]\n1 passed in 0.56s",
+  "recorded_at": "2026-12-10T04:59:26+00:00",
+  "commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
+  "tree": "e9fd59b72ca9b2f3fbb0eb9a983411e2491de096",
+  "agent": "codex",
+  "model": "gpt-6",
+  "session": "20261210-045755-codex-01a25e50",
+  "source": "shiftnote run",
+  "duration": 0.67,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-ee3cc9.patch",
+  "changed_files": [
+    "CLAUDE.md"
+  ]
+}
