@@ -89,20 +89,22 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 | `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
 | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
-| `shiftnote review [--agent 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 精确匹配记录中的 agent 名称 |
+| `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
 | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
-按 agent 筛选 `shiftnote review`：
+按 agent 或模型筛选 `shiftnote review`：
 
 ```bash
 shiftnote review --agent codex                          # 精确匹配记录中的 agent 名称
+shiftnote review --model gpt-5.2                        # 精确匹配会话里记录的完整模型名
 shiftnote review --agent claude-code --last 5           # 只看 claude-code 最近 5 次会话
+shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # 组合筛选 agent、模型和日期
 shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
 ```
 
-`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--agent` 和 `--since` 会在 `--last` 之前生效。
+`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--model` 按完整模型名精确匹配（区分大小写），命中会话里记录的任一模型即保留该会话。`--agent`、`--model` 和 `--since` 都会在 `--last` 之前生效。
 
 ## 各家 agent 的支持情况
 

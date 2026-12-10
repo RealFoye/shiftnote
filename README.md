@@ -100,20 +100,22 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote run -- <command>` | Run a command and record the result as evidence; prints an evidence ID |
 | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
 | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
-| `shiftnote review [--agent NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` matches the recorded agent name exactly. |
+| `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
 | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 
-Filtering `shiftnote review` by agent:
+Filtering `shiftnote review` by agent or model:
 
 ```bash
 shiftnote review --agent codex                          # exact match on the recorded agent name
+shiftnote review --model gpt-5.2                        # exact match on any model recorded in a session
 shiftnote review --agent claude-code --last 5           # latest 5 sessions from claude-code
+shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # combine agent, model and date filters
 shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
 ```
 
-`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--agent` and `--since` filter sessions before `--last` is applied.
+`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--model` matches any model recorded in a session by its exact full name (case-sensitive). `--agent`, `--model` and `--since` filter sessions before `--last` is applied.
 
 ## Agent support
 
