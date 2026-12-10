@@ -94,6 +94,16 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
+按 agent 筛选 `shiftnote review`：
+
+```bash
+shiftnote review --agent codex                          # 精确匹配记录中的 agent 名称
+shiftnote review --agent claude-code --last 5           # 只看 claude-code 最近 5 次会话
+shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
+```
+
+`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--agent` 和 `--since` 会在 `--last` 之前生效。
+
 ## 各家 agent 的支持情况
 
 2026-12-10 按各家官方 hook 文档核对过，并用模拟输入测试过。在真实 agent 里完整跑一遍，是下一个里程碑。

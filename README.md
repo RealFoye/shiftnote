@@ -105,6 +105,16 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 
+Filtering `shiftnote review` by agent:
+
+```bash
+shiftnote review --agent codex                          # exact match on the recorded agent name
+shiftnote review --agent claude-code --last 5           # latest 5 sessions from claude-code
+shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
+```
+
+`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--agent` and `--since` filter sessions before `--last` is applied.
+
 ## Agent support
 
 Checked against each agent's hook documentation on 2026-12-10, and tested with simulated payloads. A full run inside each real agent is the next milestone.
