@@ -1,0 +1,61 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code session-start; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code session-start; fi'",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code pre-tool-use; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code pre-tool-use; fi'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code post-tool-use; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code post-tool-use; fi'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code post-tool-use-failure; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code post-tool-use-failure; fi'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code stop; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code stop; fi'",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}

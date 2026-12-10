@@ -1,0 +1,50 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook codex session-start; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook codex session-start; fi'",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook codex pre-tool-use; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook codex pre-tool-use; fi'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook codex post-tool-use; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook codex post-tool-use; fi'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook codex stop; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook codex stop; fi'",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "shiftnote": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook antigravity session-start; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook antigravity session-start; fi'",
+        "timeout": 900
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook antigravity post-tool-use; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook antigravity post-tool-use; fi'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook antigravity stop; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook antigravity stop; fi'",
+        "timeout": 900
+      }
+    ]
+  }
+}
