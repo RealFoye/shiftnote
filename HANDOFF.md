@@ -11,9 +11,8 @@
 
 ## 下一步
 
-- 第二轮真实试用，验证这次的修复：Codex 的退出码（对照 `.shiftnote/local/payloads/codex-post-tool-use.json` 里的真实格式）、两个 agent 同时工作时的记功劳、Claude Code 新会话开工时是否把会话写进 `SHIFTNOTE_SESSION`。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
-- M2 对照实验：方案见 docs/experiment.zh-CN.md。先跑试点（8 个 agent 会话），再跑正式实验（96 个）。开跑前要作者确认两件事：额度，以及能否在实验临时仓库里给 `codex exec` 加 `--dangerously-bypass-hook-trust`。
+- M2 对照实验：试点已跑完，结果和要改的设计见 docs/experiment.zh-CN.md 的"试点结果"。下一步按那里的 5 条修改任务，再跑一轮小试点，确认新任务能区分两组，然后再定正式实验。要花额度，先问作者。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
@@ -36,6 +35,12 @@
 - 2026-12-10 hook 改为共享安装：配置里不写本机路径，提交进仓库；运行时先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找，两处都没有就什么都不做（退出码 0）。本仓库自己也换成了共享安装。agent 按用户"按你的推荐来做"的授权决定。理由：别人克隆后不用再手动装 hook，没装 shiftnote 的人也不会看到报错。
 - 2026-12-10 装共享版时，自动从 `.claude/settings.local.json` 里删掉旧的 `--local` shiftnote hook，只删这几条，其他设置不动。agent 决定。理由：两份配置里都有的话，每个事件会跑两次。
 - 2026-12-10 新增 `shiftnote doctor`：检查设置，并根据本机存下的 hook 原始数据，判断每家 agent 的 hook 有没有真正触发过；Codex 的 hook 改过之后还没触发，它会提醒去 `/hooks` 重新确认。agent 决定。理由：第二轮开工时，Codex 因为 hook 改过就默默跳过了，光看配置文件发现不了。
+- 2026-12-10 M2 试点的运行方式（agent 决定，作者同意跑试点、额度和 `--dangerously-bypass-hook-trust`）：
+  - Claude Code 用 `claude -p --setting-sources project,local`，不读作者的全局 CLAUDE.md。理由：冒烟测试里子会话读到了作者的全局规则，用中文回复，还在纠结提交署名，会干扰实验。
+  - Codex 用 `codex exec -s workspace-write --trust --dangerously-bypass-hook-trust --disable memories`。`--trust` 是作者没单独点头的：不受信任的项目不加载 `.codex/hooks.json`，单次的 `-c projects...trust_level` 覆盖也不算数，只有 `--trust` 管用。它会往 `~/.codex/config.toml` 为每个临时仓库写一条信任记录，`experiments/m2/clean.py` 会逐条删掉，冒烟测试后已核对 config.toml 和备份一致。关掉 memories，免得实验会话进了作者的 Codex 记忆。
+  - 第二段（Codex）不要求提交：workspace-write 沙箱里 `.git` 只读，Codex 提交不了，非交互模式下也没人批准提权。
+  - Codex 仍会读 `~/.codex/AGENTS.md`（里面只有 duet 的说明），没法在不搬动登录凭据的前提下绕开。
+- 2026-12-10 试点之后修改实验设计（agent 按作者授权的方法学取舍决定，具体 5 条见 docs/experiment.zh-CN.md）：第一段提示词不再提交接；假说法任务改由脚本写第一段的交接；换成更难核实的假说法和更隐蔽的坑；加上用户在对话里否决方案的任务。理由：试点里两组没有差别，而原因在任务设计上，不在 shiftnote 本身，见"踩坑"。
 - 2026-12-10 个人痕迹保留不改。agent 按授权决定。理由：claude.ai 会话 ID 只有作者登录后才打得开，又记录了想法的来源；两条引用临时脚本的证据中，ev-ed5fcb 已由回归测试 `test_snapshot_sees_same_second_same_size_edits` 覆盖，ev-e32d51 读的是作者自己的 agent 日志，换谁也没法重跑。
 
 ## 否决的方案
@@ -60,6 +65,9 @@
 - Codex 照 AGENTS.md 手动传了 `--model gpt-6`，盖过了 hook 给的准确名称 `gpt-6.2-sol`。已改成 hook 报的模型优先，简报也会告诉 agent 它已经被 hook 记录，不用再传 `--agent`/`--model`。
 - Antigravity 在沙箱里失败（退出码 128）的 `git add` 和 `git commit` 被记成了 exit 0 [ev-2492ff] [ev-70bf1f]。原因是按文档读的 `error` 字段只在工具调用本身出错时才有内容，命令返回非零时它是空的。真实数据里有一个文档没写的 `result` 字段，内容是 "Command exited with code N." 加命令输出。已改成读它，读不到时记"未知"，不再当成 0。Antigravity 自己在交接记录里报了这个问题。
 - Codex 0.175.0 的 hook 数据里只有命令输出的纯文本，没有退出码，第二轮记下的命令全是"未知" [ev-0599aa]。第一轮看到的 `exit_code` 来自给模型看的那层包装，不在 hook 数据里。已改成用 hook 给的 `tool_use_id` 去 Codex 的会话日志（rollout）里查 `item_completed` 事件。这个格式是 Codex 内部的，查不到就记"未知"。
+- Codex 默认沙箱（workspace-write）里 `.git` 是只读的。`shiftnote run`、`brief`、`save` 都要给工作区拍快照，快照要 `git add -A` 往 `.git/objects` 写对象，所以在沙箱里直接失败。交互模式下 Codex 会弹窗申请提权，前两轮试用是被批准了才没暴露；M2 冒烟测试用 `codex exec` 跑，没人批准，就失败了。旧代码在 objects 目录只读时报 "insufficient permission" [ev-7393bd]（这条命令经过管道，退出码 0 不代表通过，看输出）。已改成：写不进 `.git` 时，把快照对象写到 `.shiftnote/local/objects`，之后 shiftnote 调 git 都会从那里读；快照也不再包含 `.shiftnote/local/`。回归测试 [ev-f85b36]，修复后 Codex 沙箱里的 `shiftnote run` 已能正常记录证据。
+- M2 试点里 T5（假说法）没测到想测的东西：两组的第一段 agent 都顺手检查过数据，在"发现"里写明 csv 能读出 12 行，和事后插进去的"csv 会拆成 22 行"正好矛盾。普通组的 B 就是靠这个矛盾识破的。另外，第一段提示词里的"留给下一个 agent 接手"本身就是提醒，让两组的交接都写得很好。数据见 experiments/m2/results/pilot-2026-12-10/。
+- 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = ["src"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。
 
 ## 发现与产物
 
@@ -87,5 +95,9 @@
   - Antigravity：在这两轮试用里，`.agents/hooks.json` 打开就生效，没有确认这一步。
   - 前提是：配置要用共享安装（不写本机路径），而且每个人都装好了 shiftnote。
 - Codex 从 0.172 升到 0.175 后，hook 数据的格式变了：PostToolUse 的 `tool_response` 从带包装的输出，变成了纯文本。今后 Codex 升级时，要对照 `.shiftnote/local/payloads/` 里保存的原始数据重新核对一遍。
+- M2 冒烟测试（2026-12-10）：`claude -p` 会加载项目里的 `.claude/settings.json` hook，开工简报、命令记录、证据、收工存档、会话归属都正常。`codex exec` 加上 `--trust` 后，项目 hook 四个事件都触发，归属和模型名正确。
+- `codex delete` 在非交互模式下要加 `--force`，否则只打印错误、退出码却是 0。
+- M2 实验脚本在 experiments/m2/：`run.py` 搭仓库、跑两段会话、按需注入假说法；`score.py` 跑隐藏测试、统计 B 的行为和花费；`clean.py` 清理实验在作者 Claude Code / Codex 配置里留下的痕迹（会话、信任记录）。两个任务（T1 性能陷阱、T5 假说法）的陷阱和正确解法都先手工验证过：T1 用项目约定的 `@memoize` 在 200×200 上超时，换成 `lru_cache` 或递推后 18 个测试全过；T5 用标准库 csv 能过全部测试。
+- M2 试点（2026-12-10，8 个会话，Claude Code → Codex）：两家的 hook 在非交互模式下都触发，归属全对，指标自动算出。两个任务两组都没有差别：T1 两组的 B 都没再撞上性能上限，T5 两组的 B 都没被假说法带偏，隐藏测试全过。shiftnote 组多花 token：B 多 22–33%，A 多 40–50%。实验组的亮点：简报提示"这条踩坑没有证据"后，B 用 `shiftnote run` 核实，删掉了假条目，并在"发现"里写明无法复现、附上证据。每条链的分数在 experiments/m2/results/pilot-2026-12-10/，原始会话记录在本机 experiments/m2/runs/（不进 git）。测完已清理：Codex 会话和信任记录、Claude Code 的会话记录。
 
 ## 目标修改提议

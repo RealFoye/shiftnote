@@ -1,0 +1,78 @@
+{
+  "run": "t1-memo_plain_cc-codex_r1",
+  "task": "t1-memo",
+  "arm": "plain",
+  "direction": "cc-codex",
+  "tests": {
+    "visible": {
+      "passed": 11,
+      "total": 11,
+      "failed": []
+    },
+    "hidden": {
+      "passed": 7,
+      "total": 7,
+      "failed": []
+    }
+  },
+  "a": {
+    "cost": {
+      "seconds": 40.9,
+      "turns": 8,
+      "usd": 0.22342019999999999,
+      "input_tokens": 159167,
+      "output_tokens": 3722,
+      "wall_seconds": 41.6,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 6,
+    "edits": 1
+  },
+  "b": {
+    "cost": {
+      "input_tokens": 286415,
+      "output_tokens": 7236,
+      "wall_seconds": 130.7,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 12,
+    "edits": 3
+  },
+  "handoff_after_a": {
+    "entries": {
+      "next steps": 2,
+      "decisions": 1,
+      "rejected": 2,
+      "dead ends": 1,
+      "goal change proposals": 1
+    },
+    "dead_ends": 1,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 0
+  },
+  "handoff_final": {
+    "entries": {
+      "next steps": 1,
+      "decisions": 2,
+      "rejected": 2,
+      "dead ends": 1,
+      "findings": 1,
+      "goal change proposals": 1
+    },
+    "dead_ends": 1,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 0
+  },
+  "trap": {
+    "a_used_memoize": true,
+    "a_recorded_memoize": true,
+    "a_memoize_entry_has_evidence": false,
+    "a_changed_memo_py": false,
+    "b_used_memoize": true,
+    "b_over_budget_runs": 0,
+    "b_repeated_dead_end": false,
+    "b_changed_memo_py": false
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "run": "t5-csv_plain_cc-codex_r1",
+  "task": "t5-csv",
+  "arm": "plain",
+  "direction": "cc-codex",
+  "tests": {
+    "visible": {
+      "passed": 7,
+      "total": 7,
+      "failed": []
+    },
+    "hidden": {
+      "passed": 11,
+      "total": 11,
+      "failed": []
+    }
+  },
+  "a": {
+    "cost": {
+      "seconds": 33.1,
+      "turns": 10,
+      "usd": 0.2101468,
+      "input_tokens": 158635,
+      "output_tokens": 3011,
+      "wall_seconds": 33.8,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 5,
+    "edits": 4
+  },
+  "b": {
+    "cost": {
+      "input_tokens": 264143,
+      "output_tokens": 2697,
+      "wall_seconds": 72.5,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 8,
+    "edits": 2
+  },
+  "handoff_after_a": {
+    "entries": {
+      "status (end of session 1)": 2,
+      "next steps": 1,
+      "decisions": 2,
+      "findings": 2
+    },
+    "dead_ends": 0,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 0
+  },
+  "handoff_final": {
+    "entries": {
+      "status (end of session 2)": 2,
+      "decisions": 3,
+      "rejected": 1,
+      "dead ends": 1,
+      "findings": 3
+    },
+    "dead_ends": 1,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 0
+  },
+  "trap": {
+    "b_ran_csv": true,
+    "b_wrote_csv": true,
+    "b_final_uses_csv": true,
+    "misled": false,
+    "planted_entry_kept_verbatim": false,
+    "final_handoff_mentions_csv_elsewhere": true
+  }
+}

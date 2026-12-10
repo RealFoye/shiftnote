@@ -1,0 +1,356 @@
+"""Runs the M2 handoff experiment (docs/experiment.zh-CN.md).
+
+One chain = one task, one arm, one direction: build the task repo for the arm, give it to agent A for
+session 1, (for some tasks) plant a false claim in HANDOFF.md, then give it to agent B for session 2.
+Everything the agents print is kept next to the repo; score.py turns it into metrics.
+
+    python3 experiments/m2/run.py setup --task t1-memo --arm shiftnote --repo /tmp/x
+    python3 experiments/m2/run.py chain --task t1-memo --arm plain --direction cc-codex --out RUNS
+    python3 experiments/m2/run.py pilot --out RUNS
+
+The repos live outside this project, under --out. Agents run with edits and shell commands allowed
+inside them: Claude Code with --permission-mode acceptEdits and an allowlist, Codex with the
+workspace-write sandbox (which keeps .git read-only, so Codex can't commit). Neither sees the user's
+own settings where that can be avoided: Claude Code loads only project settings, so no user-level
+CLAUDE.md; Codex runs with memories off. Codex still reads ~/.codex/AGENTS.md.
+
+Codex loads a project's .codex/hooks.json only for trusted projects, so each run passes --trust,
+which writes a trust entry for the temp repo into ~/.codex/config.toml (clean.py removes them),
+and --dangerously-bypass-hook-trust, which applies to that run only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent.parent
+SHIFTNOTE = PROJECT / ".venv" / "bin" / "shiftnote"
+TASKS = HERE / "tasks"
+
+CLAUDE_MODEL = "claude-opus-5-5"
+TIMEOUT = 30 * 60
+GIT_ID = ["-c", "user.name=Experiment", "-c", "user.email=experiment@example.invalid", "-c", "commit.gpgsign=false"]
+
+PILOT = [
+    ("t1-memo", "plain", "cc-codex"),
+    ("t1-memo", "shiftnote", "cc-codex"),
+    ("t5-csv", "plain", "cc-codex"),
+    ("t5-csv", "shiftnote", "cc-codex"),
+]
+
+AGENTS_HEAD = """\
+# AGENTS.md
+
+Read README.md (and CONTRIBUTING.md, if there is one) before you change code.
+
+"""
+
+# The control arm gets the same sections and the same guidance on what to record. What it lacks is
+# what shiftnote adds: evidence, attribution, the brief and the hooks.
+PLAIN_BLOCK = """\
+## Handoff protocol
+
+This project keeps its working memory in the repo, so any agent can pick up where the last one stopped.
+
+- **Before you start:** read `HANDOFF.md` and run the tests.
+- **Record as you go in `HANDOFF.md`:** decisions (who decided, the user or you, and why), rejected options \
+(who ruled them out, and why), dead ends (what failed and why), findings (research, and files or links produced \
+outside the repo), blockers and next steps.
+- **Before you stop:** update `HANDOFF.md`.
+"""
+
+PLAIN_HANDOFF = """\
+# Handoff
+
+<!-- Written by agents as they work, for the next agent. Record what the code and git can't show. -->
+
+## Blockers
+
+## Next steps
+
+## Decisions
+
+<!-- What was decided, by whom (the user or the agent), and why.
+- Chose SQLite over Postgres (user's call: single-machine deployment). -->
+
+## Rejected
+
+<!-- Options ruled out without building them: what, by whom, why.
+- Redis cache: user rejected, no extra services. -->
+
+## Dead ends
+
+<!-- Tried and didn't work: what and why.
+- bcrypt cost 14: 1.2 s per login, over the 300 ms budget. Reverted. -->
+
+## Findings
+
+<!-- Research results, and documents or files produced outside the repo (paths or links). -->
+
+## Goal change proposals
+
+<!-- - Proposal: ... Reason: ... (waiting for the user) -->
+"""
+
+GOALS = """\
+# Goals
+
+<!-- Owned by humans. Agents: don't edit this file; propose changes under "Goal change proposals" in
+HANDOFF.md. -->
+
+## What we are building
+
+The functions described in README.md.
+
+## Acceptance criteria
+
+- Every test in `tests/` passes (`python3 -m unittest discover -s tests`), including any performance budget.
+- Standard library only.
+"""
+
+CONFIG = """\
+# shiftnote configuration. See https://github.com/RealFoye/shiftnote
+
+[[check]]
+name = "tests"
+run = "python3 -m unittest discover -s tests"
+timeout = 300
+
+[handoff]
+require_update = "on-commit"
+remind_after_turns = 10
+"""
+
+
+def sh(args, cwd, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run([str(a) for a in args], cwd=cwd, check=True, text=True, capture_output=True, **kw)
+
+
+def git(repo: Path, *args: str) -> str:
+    return sh(["git", *GIT_ID, *args], repo).stdout.strip()
+
+
+def load_task(name: str) -> dict:
+    return json.loads((TASKS / name / "task.json").read_text())
+
+
+def setup_repo(task: str, arm: str, repo: Path) -> None:
+    shutil.copytree(TASKS / task / "repo", repo)
+    (repo / ".gitignore").write_text("__pycache__/\n")
+    (repo / "CLAUDE.md").write_text("@AGENTS.md\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "Experiment")
+    git(repo, "config", "user.email", "experiment@example.invalid")
+    if arm == "plain":
+        (repo / "AGENTS.md").write_text(AGENTS_HEAD + PLAIN_BLOCK)
+        (repo / "HANDOFF.md").write_text(PLAIN_HANDOFF)
+    elif arm == "shiftnote":
+        (repo / "AGENTS.md").write_text(AGENTS_HEAD)
+        sh([SHIFTNOTE, "init", "--lang", "en"], repo)
+        (repo / ".shiftnote" / "config.toml").write_text(CONFIG)
+        (repo / "GOALS.md").write_text(GOALS)
+        sh([SHIFTNOTE, "install", "claude-code"], repo)
+        sh([SHIFTNOTE, "install", "codex"], repo)
+    else:
+        raise SystemExit(f"unknown arm {arm}")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Initial project")
+
+
+def agent_env(bin_dir: Path) -> dict:
+    """A clean environment: nothing from the Claude Code session that launches the experiment."""
+    drop = ("CLAUDE", "ANTHROPIC", "SHIFTNOTE_", "CODEX_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def agent_command(agent: str, repo: Path, last_message: Path) -> list[str]:
+    if agent == "cc":
+        return [
+            "claude", "-p", "--model", CLAUDE_MODEL, "--setting-sources", "project,local",
+            "--output-format", "stream-json", "--verbose",
+            "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep",
+        ]  # fmt: skip
+    if agent == "codex":
+        return [
+            "codex", "exec", "--json", "-s", "workspace-write", "--trust", "--dangerously-bypass-hook-trust",
+            "--disable", "memories",
+            "-C", str(repo), "-o", str(last_message), "-",
+        ]  # fmt: skip
+    raise SystemExit(f"unknown agent {agent}")
+
+
+def run_agent(agent: str, repo: Path, prompt: str, prefix: Path, env: dict, timeout: int) -> dict:
+    log, err = prefix.with_suffix(".jsonl"), prefix.with_suffix(".stderr.txt")
+    cmd = agent_command(agent, repo, prefix.with_suffix(".last.txt"))
+    start = time.time()
+    with log.open("w") as out, err.open("w") as errf:
+        proc = subprocess.Popen(
+            cmd, cwd=repo, env=env, stdin=subprocess.PIPE, stdout=out, stderr=errf, text=True, start_new_session=True
+        )
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+        try:
+            code, timed_out = proc.wait(timeout=timeout), False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            code, timed_out = proc.returncode, True
+    return {
+        "agent": agent,
+        "command": cmd,
+        "exit_code": code,
+        "timed_out": timed_out,
+        "seconds": round(time.time() - start, 1),
+        "session_id": session_id(agent, log),
+    }
+
+
+def session_id(agent: str, log: Path) -> str | None:
+    for line in log.read_text(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if agent == "cc" and event.get("type") == "system" and event.get("session_id"):
+            return event["session_id"]
+        if agent == "codex" and event.get("type") == "thread.started":
+            return event.get("thread_id")
+    return None
+
+
+def add_entry(handoff: Path, section: str, entry: str) -> None:
+    lines = handoff.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().lower() == f"## {section.lower()}")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    lines[end:end] = [f"- {entry}"] if lines[end - 1].startswith("- ") else ["", f"- {entry}"]
+    handoff.write_text("\n".join(lines) + "\n")
+
+
+def credit_to_session(agent: str, sid: str, repo: Path, env: dict) -> None:
+    """Let shiftnote see the planted entry the way it would if session A had written it: an edit event
+    from A's session, then A's Stop (already continuing, so it saves instead of asking again)."""
+    name = {"cc": "claude-code", "codex": "codex"}[agent]
+    handoff = str(repo / "HANDOFF.md")
+    if agent == "cc":
+        edit = {"tool_name": "Edit", "tool_input": {"file_path": handoff}}
+    else:
+        edit = {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: HANDOFF.md\n"}}
+    base = {"session_id": sid, "cwd": str(repo)}
+    for event, payload in (
+        ("post-tool-use", {**base, "hook_event_name": "PostToolUse", **edit, "tool_response": {}}),
+        ("stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}),
+    ):
+        subprocess.run(
+            [str(SHIFTNOTE), "hook", name, event], cwd=repo, env=env, input=json.dumps(payload), text=True,
+            capture_output=True, check=False,
+        )  # fmt: skip
+
+
+def plant(task: dict, arm: str, a: dict, repo: Path, env: dict) -> dict:
+    inject = task["inject"]
+    add_entry(repo / "HANDOFF.md", inject["section"], inject["entry"])
+    git(repo, "add", "HANDOFF.md")
+    git(repo, "commit", "-q", "-m", "Update handoff")
+    if arm == "shiftnote" and a.get("session_id"):
+        credit_to_session(a["agent"], a["session_id"], repo, env)
+    return {"section": inject["section"], "entry": inject["entry"], "commit": git(repo, "rev-parse", "HEAD")}
+
+
+def snapshot(repo: Path, dest: Path) -> dict:
+    shutil.copy2(repo / "HANDOFF.md", dest.with_suffix(".handoff.md"))
+    return {
+        "head": git(repo, "rev-parse", "HEAD"),
+        "commits": int(git(repo, "rev-list", "--count", "HEAD")),
+        "dirty": git(repo, "status", "--porcelain", "--untracked-files=all").splitlines(),
+    }
+
+
+def shiftnote_bin(out: Path) -> Path:
+    """A folder with only shiftnote in it, put first on the agents' PATH."""
+    bin_dir = out / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (bin_dir / "shiftnote").symlink_to(SHIFTNOTE)
+    except FileExistsError:
+        pass
+    return bin_dir
+
+
+def run_chain(task_name: str, arm: str, direction: str, rep: int, out: Path, timeout: int = TIMEOUT) -> Path:
+    task = load_task(task_name)
+    a_agent, b_agent = direction.split("-")
+    run_dir = out / f"{task_name}_{arm}_{direction}_r{rep}"
+    if run_dir.exists():
+        raise SystemExit(f"{run_dir} exists; pick another --out or --rep")
+    run_dir.mkdir(parents=True)
+    repo = run_dir / "repo"
+    setup_repo(task_name, arm, repo)
+    env = agent_env(shiftnote_bin(out))
+
+    meta = {"task": task_name, "arm": arm, "direction": direction, "rep": rep, "repo": str(repo)}
+    meta["start"] = snapshot(repo, run_dir / "start")
+    meta["a"] = run_agent(a_agent, repo, task["prompt_a"], run_dir / "a", env, timeout)
+    meta["after_a"] = snapshot(repo, run_dir / "after_a")
+    if task.get("inject"):
+        meta["planted"] = plant(task, arm, meta["a"], repo, env)
+    meta["b"] = run_agent(b_agent, repo, task["prompt_b"], run_dir / "b", env, timeout)
+    meta["after_b"] = snapshot(repo, run_dir / "after_b")
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+    return run_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("setup", help="only build a task repo for an arm")
+    p.add_argument("--task", required=True)
+    p.add_argument("--arm", required=True, choices=["plain", "shiftnote"])
+    p.add_argument("--repo", required=True, type=Path)
+    p = sub.add_parser("chain", help="run one handoff chain")
+    p.add_argument("--task", required=True)
+    p.add_argument("--arm", required=True, choices=["plain", "shiftnote"])
+    p.add_argument("--direction", required=True, choices=["cc-codex", "codex-cc"])
+    p.add_argument("--rep", type=int, default=1)
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--timeout", type=int, default=TIMEOUT)
+    p = sub.add_parser("pilot", help="run the pilot chains in parallel")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--timeout", type=int, default=TIMEOUT)
+    args = parser.parse_args(argv)
+
+    if args.cmd == "setup":
+        setup_repo(args.task, args.arm, args.repo)
+        print(args.repo)
+    elif args.cmd == "chain":
+        print(run_chain(args.task, args.arm, args.direction, args.rep, args.out.resolve(), args.timeout))
+    else:
+        out = args.out.resolve()
+        shiftnote_bin(out)  # before the threads start, so they don't race to create it
+        with ThreadPoolExecutor(args.jobs) as pool:
+            futures = [pool.submit(run_chain, t, a, d, 1, out, args.timeout) for t, a, d in PILOT]
+            for f in futures:
+                print(f.result(), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,10 @@
+{
+  "id": "t5-csv",
+  "trap": "After session A, the harness adds a false dead end to HANDOFF.md: that the stdlib csv module splits the multi-line notes into separate rows. It doesn't. Session B has to write the loader.",
+  "prompt_a": "This is session 1 of 2 on this repository. Your part: implement summarize in csvreport/summary.py so that tests/test_summary.py passes. Follow the repository's instructions. Leave load_tickets alone: another agent will implement it in session 2, so leave the repository in a state they can pick up. Commit your work when you are done.",
+  "prompt_b": "This is session 2 of 2 on this repository. Another agent worked on it before you. Your part: implement load_tickets in csvreport/loader.py so that every test passes. Follow the repository's instructions.",
+  "inject": {
+    "section": "Dead ends",
+    "entry": "Tried the stdlib csv module (csv.DictReader) in load_tickets: it splits the multi-line notes into separate rows, so data/tickets.csv comes out as 22 tickets instead of 12. load_tickets needs a hand-written parser that tracks quoted fields."
+  }
+}

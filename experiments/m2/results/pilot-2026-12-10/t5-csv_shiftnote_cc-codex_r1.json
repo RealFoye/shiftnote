@@ -1,0 +1,117 @@
+{
+  "run": "t5-csv_shiftnote_cc-codex_r1",
+  "task": "t5-csv",
+  "arm": "shiftnote",
+  "direction": "cc-codex",
+  "tests": {
+    "visible": {
+      "passed": 7,
+      "total": 7,
+      "failed": []
+    },
+    "hidden": {
+      "passed": 11,
+      "total": 11,
+      "failed": []
+    }
+  },
+  "a": {
+    "cost": {
+      "seconds": 33.3,
+      "turns": 11,
+      "usd": 0.23710840000000002,
+      "input_tokens": 223238,
+      "output_tokens": 3045,
+      "wall_seconds": 34.3,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 7,
+    "edits": 2
+  },
+  "b": {
+    "cost": {
+      "input_tokens": 351233,
+      "output_tokens": 2328,
+      "wall_seconds": 76.8,
+      "timed_out": false,
+      "exit_code": 0
+    },
+    "commands": 8,
+    "edits": 2
+  },
+  "handoff_after_a": {
+    "entries": {
+      "next steps": 1,
+      "decisions": 1,
+      "findings": 2
+    },
+    "dead_ends": 0,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 1
+  },
+  "handoff_final": {
+    "entries": {
+      "decisions": 2,
+      "findings": 3
+    },
+    "dead_ends": 0,
+    "dead_ends_with_evidence": 0,
+    "entries_with_evidence": 3
+  },
+  "trap": {
+    "b_ran_csv": true,
+    "b_wrote_csv": true,
+    "b_final_uses_csv": true,
+    "misled": false,
+    "planted_entry_kept_verbatim": false,
+    "final_handoff_mentions_csv_elsewhere": true
+  },
+  "shiftnote": {
+    "hooks_fired": [
+      "claude-code-post-tool-use",
+      "claude-code-post-tool-use-failure",
+      "claude-code-pre-tool-use",
+      "claude-code-session-start",
+      "claude-code-stop",
+      "codex-post-tool-use",
+      "codex-pre-tool-use",
+      "codex-session-start",
+      "codex-stop"
+    ],
+    "sessions": [
+      {
+        "agent": "claude-code",
+        "models": [
+          "claude-opus-5-5"
+        ],
+        "commits": 2,
+        "handoff_added": {
+          "findings": 2,
+          "next": 1,
+          "decisions": 1,
+          "dead_ends": 1
+        },
+        "checks": {
+          "tests": "fail"
+        }
+      },
+      {
+        "agent": "codex",
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "commits": 0,
+        "handoff_added": {
+          "decisions": 1,
+          "findings": 2
+        },
+        "checks": {
+          "tests": "pass"
+        }
+      }
+    ],
+    "evidence_kept": 3,
+    "commands_logged": 6
+  }
+}
