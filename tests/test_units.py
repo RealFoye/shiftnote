@@ -155,6 +155,39 @@ def test_snapshot_sees_same_second_same_size_edits(tmp_path):
     assert snapshot_tree(tmp_path) != git("rev-parse", "HEAD^{tree}").strip()
 
 
+def test_snapshot_when_git_dir_is_read_only(tmp_path):
+    """Codex's workspace-write sandbox makes .git read-only; snapshots and diffs against them must still work."""
+    import os
+    import subprocess
+
+    from shiftnote.gitutil import changed_files, snapshot_tree
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    (tmp_path / "a.txt").write_text("v1\n")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x")
+    (tmp_path / "a.txt").write_text("v2\n")
+    (tmp_path / "b.txt").write_text("new\n")
+
+    objects = tmp_path / ".git" / "objects"
+    dirs = [objects, *(p for p in objects.rglob("*") if p.is_dir())]
+    for d in dirs:
+        d.chmod(0o555)
+    try:
+        before = sorted(p.name for p in objects.rglob("*"))
+        tree = snapshot_tree(tmp_path)
+        assert sorted(p.name for p in objects.rglob("*")) == before
+        assert changed_files(tmp_path, "HEAD", tree) == ["a.txt", "b.txt"]
+    finally:
+        for d in dirs:
+            d.chmod(0o755)
+    assert os.listdir(tmp_path / ".shiftnote" / "local" / "objects")
+    assert snapshot_tree(tmp_path) == tree
+
+
 def test_codex_tool_results_in_the_shapes_seen_in_practice():
     import json
 

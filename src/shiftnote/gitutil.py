@@ -14,7 +14,26 @@ class GitError(RuntimeError):
     pass
 
 
+# Where work-tree snapshots keep their objects when .git can't be written: Codex's workspace-write sandbox, for
+# one, makes .git read-only. It sits under .shiftnote/local, so it stays on this machine and out of commits.
+SNAPSHOT_OBJECTS = Path(".shiftnote") / "local" / "objects"
+
+
+def _with_snapshot_objects(cwd: Path, env: dict[str, str] | None) -> dict[str, str] | None:
+    """Lets git read objects that snapshot_tree had to write outside .git."""
+    extra = Path(cwd) / SNAPSHOT_OBJECTS
+    if not extra.is_dir():
+        return env
+    env = dict(os.environ if env is None else env)
+    if "GIT_OBJECT_DIRECTORY" in env:
+        return env
+    alternates = [str(extra.resolve()), env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")]
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = os.pathsep.join(a for a in alternates if a)
+    return env
+
+
 def _run(cwd: Path, args: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    env = _with_snapshot_objects(cwd, env)
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=env, stdin=subprocess.DEVNULL)
 
 
@@ -65,9 +84,9 @@ def snapshot_tree(root: Path) -> str:
 
     Uses a throwaway copy of the index, so the real index and HEAD are left alone.
     """
-    index = Path(git(root, "rev-parse", "--git-path", "index").strip())
-    if not index.is_absolute():
-        index = root / index
+    paths = git(root, "rev-parse", "--git-path", "index", "--git-path", "objects").splitlines()
+    index, objects = (Path(p) for p in paths)
+    index, objects = (p if p.is_absolute() else root / p for p in (index, objects))
     with tempfile.TemporaryDirectory(prefix="shiftnote-") as tmp:
         tmp_index = Path(tmp) / "index"
         if index.is_file():
@@ -75,7 +94,19 @@ def snapshot_tree(root: Path) -> str:
             # file, so a fresh mtime on the copy would hide same-size edits made in the second of the last write.
             shutil.copy2(index, tmp_index)
         env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
-        git(root, "add", "-A", env=env)
+        add = ["add", "-A"]
+        local = SNAPSHOT_OBJECTS.parent.as_posix()
+        if (root / local).exists() and _run(root, ["check-ignore", "-q", f"{local}/"]).returncode != 0:
+            add += ["--", ".", f":(exclude){local}"]  # only when .gitignore doesn't already keep it out
+        try:
+            git(root, *add, env=env)
+        except GitError:
+            # Most likely .git is read-only here. The tree id is the same wherever its objects are written.
+            own = root / SNAPSHOT_OBJECTS
+            own.mkdir(parents=True, exist_ok=True)
+            env["GIT_OBJECT_DIRECTORY"] = str(own.resolve())
+            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects.resolve())
+            git(root, *add, env=env)
         return git(root, "write-tree", env=env).strip()
 
 
