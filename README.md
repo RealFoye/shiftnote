@@ -89,6 +89,25 @@ shiftnote install codex         # .codex/hooks.json; then trust the hooks with /
 shiftnote install antigravity   # .agents/hooks.json
 ```
 
+Commit these files, so everyone who works on the project gets the hooks:
+
+```bash
+git add AGENTS.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+```
+
+The committed hooks look for `shiftnote` on PATH, then in the project's `.venv`. A collaborator who hasn't installed shiftnote gets no hook errors; the hooks simply do nothing until it is installed.
+
+After that, each person sets things up once, and the hooks load by themselves from then on:
+
+| Agent | One-time step per person |
+|---|---|
+| all | install shiftnote (`pip install ...` above) |
+| Claude Code | trust the folder when Claude Code first opens it |
+| Codex | trust the project, then trust the shiftnote hooks in `/hooks`; Codex asks again whenever the hooks change |
+| Antigravity | none needed in our runs |
+
+Run `shiftnote doctor` to check the setup. It reports what is missing and whether each agent's hooks have actually fired on this machine, for example that Codex is skipping hooks it hasn't been told to trust yet.
+
 Other agents (Cursor and so on) follow the protocol block that `init` writes into `AGENTS.md`. They identify themselves with `shiftnote brief --agent cursor --model gpt-5.2` and record evidence with `shiftnote run -- <command>`.
 
 ## Commands
@@ -101,7 +120,8 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
 | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
 | `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks (`--local`: this machine only, not for committing) |
+| `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here |
 | `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 

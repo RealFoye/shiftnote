@@ -78,6 +78,25 @@ shiftnote install codex         # 写入 .codex/hooks.json，然后在 Codex 里
 shiftnote install antigravity   # 写入 .agents/hooks.json
 ```
 
+把这些文件提交进仓库，参与项目的每个人就都有了这套 hook：
+
+```bash
+git add AGENTS.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+```
+
+提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，等他装好后自然生效。
+
+之后每个人只需做一次设置，以后 hook 都会自动加载：
+
+| agent | 每个人一次性要做的 |
+|---|---|
+| 所有 | 安装 shiftnote（上面的 `pip install ...`） |
+| Claude Code | 第一次打开项目时信任这个文件夹 |
+| Codex | 信任这个项目，再在 `/hooks` 里确认 shiftnote 的 hook；hook 一改，Codex 会要求再确认一次 |
+| Antigravity | 我们试用时不需要 |
+
+运行 `shiftnote doctor` 可以检查设置。它会列出缺了什么，以及每家 agent 的 hook 在这台电脑上有没有真正触发过，比如 Codex 是不是还在跳过没被确认的 hook。
+
 其他工具（Cursor 等）按 `init` 写进 `AGENTS.md` 的协议执行：用 `shiftnote brief --agent cursor --model gpt-5.2` 报上身份，用 `shiftnote run -- <命令>` 记录证据。
 
 ## 命令
@@ -90,7 +109,8 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
 | `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook（`--local`：只给本机用，不提交） |
+| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发 |
 | `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 

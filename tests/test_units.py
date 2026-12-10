@@ -118,14 +118,14 @@ def test_install_codex_and_antigravity(tmp_path):
     install_antigravity(tmp_path)
     data = json.loads((tmp_path / ".agents/hooks.json").read_text())
     assert set(data) == {"my-linter", "shiftnote"}
-    assert data["shiftnote"]["Stop"][0]["command"] == "shiftnote hook antigravity stop"
+    assert "shiftnote hook antigravity stop" in data["shiftnote"]["Stop"][0]["command"]
     assert "PreToolUse" not in data["shiftnote"]
 
     install_codex(tmp_path)
     install_codex(tmp_path)
     hooks = json.loads((tmp_path / ".codex/hooks.json").read_text())["hooks"]
     assert [g["matcher"] for g in hooks["PostToolUse"]] == ["Bash|apply_patch|Edit|Write"]
-    assert hooks["PreToolUse"][0]["hooks"][0]["command"] == "shiftnote hook codex pre-tool-use"
+    assert "shiftnote hook codex pre-tool-use" in hooks["PreToolUse"][0]["hooks"][0]["command"]
 
 
 def test_sections_include_rejected_and_findings():
@@ -232,3 +232,31 @@ def test_stop_message_shows_first_line_of_commands(repo):
     record_command(repo, cur, command="python3 - <<'EOF'\nprint(1)\nEOF", exit_code=0, output="", source="t")
     message = stop_message(repo, cur, "why", optional=False)
     assert "exit 0  python3 - <<'EOF' ..." in message and "print(1)" not in message
+
+
+def test_shared_hooks_find_shiftnote_or_do_nothing(tmp_path):
+    import os
+    import subprocess
+
+    from shiftnote.install import claude_code_hooks
+
+    command = claude_code_hooks(None)["Stop"][0]["hooks"][0]["command"]
+    assert "shiftnote hook claude-code stop" in command
+    env = {"PATH": "/usr/bin:/bin"}  # no shiftnote on PATH
+    quiet = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
+    assert (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
+
+    stub = tmp_path / ".venv" / "bin" / "shiftnote"
+    stub.parent.mkdir(parents=True)
+    stub.write_text('#!/bin/sh\necho "venv shiftnote $*"; cat\n')
+    stub.chmod(0o755)
+    found = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
+    assert found.stdout == "venv shiftnote hook claude-code stop\n{}"
+
+    on_path = tmp_path / "bin"
+    on_path.mkdir()
+    (on_path / "shiftnote").write_text('#!/bin/sh\necho "path shiftnote $*"\n')
+    (on_path / "shiftnote").chmod(0o755)
+    env = {"PATH": f"{on_path}{os.pathsep}/usr/bin:/bin"}
+    preferred = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
+    assert preferred.stdout == "path shiftnote hook claude-code stop\n"

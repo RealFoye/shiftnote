@@ -102,7 +102,8 @@ def test_install_claude_code_merges_and_is_idempotent(in_repo):
     data = json.loads(settings.read_text())
     assert data["model"] == "x"
     stop_commands = [h["command"] for g in data["hooks"]["Stop"] for h in g["hooks"]]
-    assert stop_commands == ["say done", "shiftnote hook claude-code stop"]
+    assert stop_commands[0] == "say done" and len(stop_commands) == 2
+    assert "shiftnote hook claude-code stop" in stop_commands[1]
     for event in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
         assert len(data["hooks"][event]) == 1
     assert (in_repo / "CLAUDE.md").read_text() == "@AGENTS.md\n"
@@ -136,3 +137,51 @@ def test_git_hook_leaves_foreign_hooks_alone(in_repo):
     hook.write_text("#!/bin/sh\nexit 0\n")
     assert cli.main(["install", "git-hook"]) == 0
     assert hook.read_text() == "#!/bin/sh\nexit 0\n"
+
+
+def test_doctor_reports_what_is_missing_and_what_fires(in_repo, capsys):
+    import os
+
+    from shiftnote.hooks import handle
+
+    cli.main(["doctor"])  # its exit code depends on whether shiftnote is on PATH here
+    out = capsys.readouterr().out
+    assert "claude-code: hooks not installed" in out and "fix: shiftnote install claude-code" in out
+
+    cli.main(["install", "claude-code"])
+    cli.main(["install", "codex"])
+    capsys.readouterr()
+    cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert "claude-code: hooks in .claude/settings.json, shared" in out
+    assert ".claude/settings.json is not committed" in out
+    assert "codex: hooks installed but never fired here" in out and "/hooks" in out
+
+    handle("codex", "session-start", {"cwd": str(in_repo), "session_id": "c1", "model": "gpt-6.2-sol"})
+    hooks_file = in_repo / ".codex/hooks.json"
+    later = hooks_file.stat().st_mtime + 5
+    os.utime(hooks_file, (later, later))  # the hooks change after they last fired
+    cli.main(["doctor"])
+    out = capsys.readouterr().out
+    assert "codex: last hook call just now (seen: session-start)" in out
+    assert "the hooks changed after they last fired" in out
+
+    cli.main(["install", "claude-code", "--local"])
+    capsys.readouterr()
+    cli.main(["doctor"])
+    assert "every event runs twice" in capsys.readouterr().out
+
+
+def test_doctor_fails_without_the_protocol_block(in_repo, capsys):
+    (in_repo / "AGENTS.md").write_text("# Rules\n")
+    assert cli.main(["doctor"]) == 1
+    assert "AGENTS.md lacks the handoff protocol block" in capsys.readouterr().out
+
+
+def test_shared_install_replaces_local_claude_hooks_but_keeps_other_settings(in_repo):
+    write(in_repo, ".claude/settings.local.json", json.dumps({"permissions": {"allow": ["Bash(make test)"]}}))
+    cli.main(["install", "claude-code", "--local"])
+    cli.main(["install", "claude-code"])
+    local = json.loads((in_repo / ".claude/settings.local.json").read_text())
+    assert local == {"permissions": {"allow": ["Bash(make test)"]}}
+    assert "shiftnote hook claude-code stop" in (in_repo / ".claude/settings.json").read_text()

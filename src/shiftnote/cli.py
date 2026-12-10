@@ -12,6 +12,7 @@ from .agents import ADAPTERS, EVENTS
 from .brief import build_brief
 from .checks import run_checks
 from .config import APPROVALS_LOG, APPROVED_PATH, ConfigError, is_initialized, load_config
+from .doctor import diagnose, render
 from .evidence import load_evidence, promote_cited, run_and_record, summary
 from .goals import GoalDiff, approve, diff_goals
 from .install import INSTALLERS, install_git_hook
@@ -66,6 +67,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--model", help="only sessions matching this model name exactly (e.g. gpt-5.2)")
     p.add_argument("--last", type=int, help="only the latest N sessions")
     p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
+
+    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire")
 
     p = sub.add_parser("approve", help="(humans only) approve the current goal layer")
     p.add_argument("-m", "--message", help="why the goals changed")
@@ -259,6 +262,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        if args.command == "doctor":
+            text, code = render(diagnose(root))
+            sys.stdout.write(text)
+            return code
         if args.command == "review":
             sys.stdout.write(build_review(root, agent=args.agent, model=args.model, last=args.last, since=args.since))
             return 0

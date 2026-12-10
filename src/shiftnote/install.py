@@ -13,31 +13,49 @@ from . import gitutil
 GIT_HOOK_MARK = "# shiftnote pre-commit hook"
 ANTIGRAVITY_KEY = "shiftnote"
 
+# Where shared hooks look for shiftnote: on PATH, else the project's own virtualenv.
+VENV_SHIFTNOTE = ".venv/bin/shiftnote"
+
 GIT_HOOK = f"""\
 #!/bin/sh
 {GIT_HOOK_MARK}: with the goal lock on, refuse commits whose goal-layer files differ from the last approval.
-if ! command -v shiftnote >/dev/null 2>&1; then
-  echo "shiftnote not found on PATH; skipping the goal-layer check" >&2
-  exit 0
+if command -v shiftnote >/dev/null 2>&1; then
+  exec shiftnote check --staged
+elif [ -x {VENV_SHIFTNOTE} ]; then
+  exec {VENV_SHIFTNOTE} check --staged
 fi
-exec shiftnote check --staged
+echo "shiftnote not found; skipping the goal-layer check" >&2
 """
 
 
-def _command(local: bool) -> str:
-    # Shared settings must work on every machine, so they call `shiftnote` from PATH. Local settings can
-    # pin this interpreter, which also works when shiftnote lives in a virtualenv.
-    return f"{shlex.quote(sys.executable)} -m shiftnote" if local else "shiftnote"
+def _command(local: bool) -> str | None:
+    """The shiftnote command for --local hooks: this interpreter. Shared hooks resolve it at run time."""
+    return f"{shlex.quote(sys.executable)} -m shiftnote" if local else None
 
 
-def _handler(cmd: str, agent: str, event: str, timeout: int | None = None) -> dict:
-    handler = {"type": "command", "command": f"{cmd} hook {agent} {event}"}
+def hook_command(cmd: str | None, args: str) -> str:
+    """Shell command for one hook.
+
+    Shared hooks are committed and run on every collaborator's machine, so they find shiftnote at run time:
+    on PATH, else in the project's .venv. Without either they do nothing and exit 0, so a collaborator who
+    has not installed shiftnote sees no hook errors.
+    """
+    if cmd:
+        return f"{cmd} {args}"
+    return (
+        f"sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote {args}; "
+        f"elif [ -x {VENV_SHIFTNOTE} ]; then exec {VENV_SHIFTNOTE} {args}; fi'"
+    )
+
+
+def _handler(cmd: str | None, agent: str, event: str, timeout: int | None = None) -> dict:
+    handler = {"type": "command", "command": hook_command(cmd, f"hook {agent} {event}")}
     if timeout:
         handler["timeout"] = timeout
     return handler
 
 
-def claude_code_hooks(cmd: str) -> dict[str, list[dict]]:
+def claude_code_hooks(cmd: str | None) -> dict[str, list[dict]]:
     a = "claude-code"
     return {
         "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
@@ -51,7 +69,7 @@ def claude_code_hooks(cmd: str) -> dict[str, list[dict]]:
     }
 
 
-def codex_hooks(cmd: str) -> dict[str, list[dict]]:
+def codex_hooks(cmd: str | None) -> dict[str, list[dict]]:
     a = "codex"
     return {
         "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
@@ -61,7 +79,7 @@ def codex_hooks(cmd: str) -> dict[str, list[dict]]:
     }
 
 
-def antigravity_hooks(cmd: str) -> dict:
+def antigravity_hooks(cmd: str | None) -> dict:
     # No PreToolUse guard: Antigravity's "allow" semantics for a pass-through answer are not documented,
     # and a wrong answer could change the user's permission prompts.
     a = "antigravity"
@@ -116,10 +134,30 @@ def _nested(root: Path, rel: str, ours: dict[str, list[dict]]) -> None:
     _dump(path, data)
 
 
+def _remove_ours(root: Path, rel: str) -> bool:
+    """Drop shiftnote's hook groups from a Claude Code settings file, keeping everything else in it."""
+    path = root / rel
+    data = _load(path, rel)
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or not _mentions_shiftnote(hooks):
+        return False
+    for event in list(hooks):
+        if isinstance(hooks[event], list):
+            hooks[event] = [g for g in hooks[event] if not _mentions_shiftnote(g)]
+            if not hooks[event]:
+                del hooks[event]
+    if not hooks:
+        del data["hooks"]
+    _dump(path, data)
+    return True
+
+
 def install_claude_code(root: Path, *, local: bool = False) -> list[str]:
     rel = ".claude/settings.local.json" if local else ".claude/settings.json"
     _nested(root, rel, claude_code_hooks(_command(local)))
     done = [f"wrote SessionStart, PreToolUse, PostToolUse, PostToolUseFailure and Stop hooks to {rel}"]
+    if not local and _remove_ours(root, ".claude/settings.local.json"):
+        done.append("removed the earlier --local shiftnote hooks from .claude/settings.local.json (no double runs)")
     # Claude Code reads CLAUDE.md; point it at the protocol in AGENTS.md.
     claude_md = root / "CLAUDE.md"
     text = claude_md.read_text(encoding="utf-8") if claude_md.is_file() else ""
