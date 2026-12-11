@@ -15,7 +15,8 @@ set -eu
 PY=${PYTHON:-python3}
 ROOT=$(git rev-parse --show-toplevel)
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/shiftnote-clean.XXXXXX")
+TMP=${TMPDIR:-/tmp}
+WORK=$(mktemp -d "${TMP%/}/shiftnote-clean.XXXXXX")
 if [ -z "${KEEP:-}" ]; then
   trap 'rm -rf "$WORK"' EXIT
 fi
@@ -45,11 +46,13 @@ step "tests, importing the installed package"
 # pyproject.toml puts src/ on pytest's path; clearing it makes the tests use what pip installed, so a file missing
 # from the package shows up here.
 .venv/bin/python -m pytest -q -p no:cacheprovider -o pythonpath=
-INSTALLED=$(cd / && "$WORK/.venv/bin/python" -c "import shiftnote; print(shiftnote.__file__)")
-case "$INSTALLED" in
-  "$WORK/.venv/"*) echo "tests used $INSTALLED" ;;
-  *) echo "FAIL: shiftnote was imported from $INSTALLED, not from the new venv"; exit 1 ;;
-esac
+(cd / && "$WORK/.venv/bin/python" -c '
+import os, sys, shiftnote
+where, venv = os.path.realpath(shiftnote.__file__), os.path.realpath(sys.prefix)
+if not where.startswith(venv + os.sep):
+    sys.exit(f"FAIL: shiftnote was imported from {where}, not from the new venv")
+print(f"installed package: {where}")
+')
 
 step "shiftnote --version"
 .venv/bin/shiftnote --version
