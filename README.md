@@ -202,6 +202,23 @@ Alpha (v0.2). Two things are still open:
 - Claim checkers such as [handoff-check](https://github.com/ek-projects/handoff-check) and [AgentProof](https://github.com/bzwei58/agentproof).
 - Test-tampering guards such as [assertguard](https://github.com/Jackzigen/assertguard).
 
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m pytest -q                       # tests, including the privacy check
+.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+```
+
+Checks before pushing or releasing:
+
+- **Privacy check.** `python3 scripts/check_privacy.py` scans the files git would commit (tracked files, plus untracked files that aren't ignored) for home-folder paths such as `/Users/<name>/`, email addresses (GitHub no-reply and reserved example domains are fine), and API keys or tokens. It runs with every `pytest` run. Known safe hits are allow-listed in the script, each with the reason.
+- **Clean install.** `sh scripts/clean_install_check.sh` exports the last commit with `git archive`, installs it into a fresh venv, runs the tests against the installed package, and smoke-runs `shiftnote --version` and `shiftnote doctor`. Set `PYTHON=python3.13` to pick the interpreter.
+- **Changelog.** Each version's changes are listed in [CHANGELOG.md](CHANGELOG.md).
+- **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
+
+Passed so far: macOS with Python 3.12, 3.13 and 3.14 (clean install check). Other platforms will be listed here once CI has passed on them.
+
 ## License
 
 MIT

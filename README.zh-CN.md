@@ -167,6 +167,23 @@ Alpha（v0.2）。还有两件事没做：
 
    不管结果好坏，都会写在这里。
 
+## 开发
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m pytest -q                       # 测试，包括隐私检查
+.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+```
+
+推送或发布前的检查：
+
+- **隐私检查**：`python3 scripts/check_privacy.py` 扫描 git 会提交的文件（已跟踪的文件，加上没被忽略的未跟踪文件），找家目录路径（比如 `/Users/<名字>/`）、邮箱（GitHub 的 noreply 地址和保留的示例域名不算）、API 密钥和令牌。每次跑 `pytest` 都会执行。已知无害的命中写在脚本的白名单里，每条都注明理由。
+- **干净安装**：`sh scripts/clean_install_check.sh` 用 `git archive` 导出最近一次提交，装进全新的 venv，用装好的包跑测试，再试跑 `shiftnote --version` 和 `shiftnote doctor`。用 `PYTHON=python3.13` 指定解释器。
+- **更新日志**：每个版本改了什么，写在 [CHANGELOG.md](CHANGELOG.md)。
+- **自动测试**：每次推送和 pull request，GitHub Actions 都会跑测试和 lint（`.github/workflows/test.yml`）。
+
+目前通过的平台：macOS，Python 3.12、3.13、3.14（干净安装检查）。其他平台等 CI 跑通后再写进来。
+
 ## 许可证
 
 MIT
