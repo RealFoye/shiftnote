@@ -1,0 +1,33 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -e ".[dev]"
+      # The same commands as the tests and lint checks in AGENTS.md and .shiftnote/config.toml.
+      # The tests include the privacy check (tests/test_privacy.py).
+      - name: Tests
+        run: .venv/bin/python -m pytest -q
+      - name: Lint
+        run: .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
