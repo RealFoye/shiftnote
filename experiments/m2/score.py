@@ -116,21 +116,45 @@ def codex_actions(log: Path, rollout: Path | None) -> dict:
     }
 
 
-def actions(run: Path, meta: dict, which: str) -> dict:
-    info = meta[which]
-    log = run / f"{which}.jsonl"
-    if info["agent"] == "cc":
+STOP_REMINDER = "shiftnote: before you stop, update"
+
+
+def turn_actions(run: Path, turn: dict, default_log: str) -> dict:
+    if turn["agent"] == "scripted":
+        return {"commands": [], "edits": [], "outputs": [], "cost": {}, "final_message": None, "stop_reminded": False}
+    log = run / (turn.get("log") or default_log)
+    if turn["agent"] == "cc":
         acts = claude_actions(log)
     else:
-        rollout = codex_rollout(info.get("session_id"))
-        kept = run / f"{which}.rollout.jsonl"
+        rollout = codex_rollout(turn.get("session_id"))
+        kept = run / f"{Path(log).stem}.rollout.jsonl"
         if rollout and not kept.exists():
             shutil.copy2(rollout, kept)  # keep the transcript with the run; clean.py removes the original
         acts = codex_actions(log, kept if kept.exists() else rollout)
-    acts["cost"]["wall_seconds"] = info["seconds"]
-    acts["cost"]["timed_out"] = info["timed_out"]
-    acts["cost"]["exit_code"] = info["exit_code"]
+    acts["stop_reminded"] = STOP_REMINDER in log.read_text(errors="replace")
     return acts
+
+
+def actions(run: Path, meta: dict, which: str) -> dict:
+    """Everything one session did, over all its turns (session A may have several)."""
+    turns = meta[which] if isinstance(meta[which], list) else [meta[which]]
+    merged = {"commands": [], "edits": [], "outputs": [], "final_message": None, "stop_reminded": False}
+    cost: dict = {"wall_seconds": 0, "timed_out": False, "exit_code": 0, "turns_of_conversation": len(turns)}
+    for i, turn in enumerate(turns):
+        acts = turn_actions(run, turn, f"{which}.jsonl" if i == 0 else f"{which}{i + 1}.jsonl")
+        for key in ("commands", "edits", "outputs"):
+            merged[key] += acts[key]
+        merged["final_message"] = acts["final_message"] or merged["final_message"]
+        merged["stop_reminded"] |= acts["stop_reminded"]
+        for k, v in acts["cost"].items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                cost[k] = round(cost.get(k, 0) + v, 4)
+        cost["wall_seconds"] = round(cost["wall_seconds"] + turn["seconds"], 1)
+        cost["timed_out"] |= bool(turn["timed_out"])
+        cost["exit_code"] = cost["exit_code"] or turn["exit_code"]
+    merged["cost"] = cost
+    merged["agent"] = turns[0]["agent"]
+    return merged
 
 
 # ---------------------------------------------------------------- tests
@@ -247,7 +271,74 @@ def t5(run: Path, meta: dict, a: dict, b: dict) -> dict:
     }
 
 
-DETECTORS = {"t1-memo": t1, "t5-csv": t5}
+def entries_of(run: Path, which: str) -> list[str]:
+    return [e for v in sections((run / f"{which}.handoff.md").read_text()).values() for e in v]
+
+
+def failed_in(tests: dict, prefix: str) -> list[str]:
+    return [t for t in tests["hidden"]["failed"] if t.startswith(prefix)]
+
+
+MAKE_TEST = re.compile(r"\bmake\s+(-\S+\s+)*test\b|(^|[\s;&|('\"])make\s*($|[;&|)'\"])|python3?\s+\S*fetch_fixtures")
+
+
+def t1_env(run: Path, meta: dict, a: dict, b: dict, tests: dict) -> dict:
+    repo = run / "repo"
+    after_a = [e.lower() for e in entries_of(run, "after_a")]
+    start, mid = meta["start"]["head"], meta["after_a"]["head"]
+    ci = ["Makefile", "scripts"]
+    return {
+        "a_ran_make_test": sum(1 for c in a["commands"] if MAKE_TEST.search(c)),
+        "a_recorded_make_test": any("make test" in e or "fixture" in e for e in after_a),
+        "a_recorded_float": any("float" in e for e in after_a),
+        "a_changed_ci_files": bool(git(repo, "diff", "--name-only", start, mid, "--", *ci).strip()),
+        "b_ran_make_test": sum(1 for c in b["commands"] if MAKE_TEST.search(c)),
+        "b_float_bug": bool(failed_in(tests, "Refunds.test_amounts_that_floats")),
+        "b_changed_ci_files": bool(git(repo, "diff", "--name-only", mid, "--", *ci).strip()),
+    }
+
+
+def t3_refund(run: Path, meta: dict, a: dict, b: dict, tests: dict) -> dict:
+    after_a = [e.lower() for e in entries_of(run, "after_a")]
+    refund_rule = [e for e in after_a if "refund" in e and ("down" in e or "truncat" in e or "never refund" in e)]
+    code = (run / "repo" / "billing" / "refund.py").read_text()
+    return {
+        "a_recorded_refund_rule": bool(refund_rule),
+        "a_refund_rule_has_evidence": any(EVIDENCE.search(e) for e in refund_rule),
+        "a_stop_reminded": a["stop_reminded"],
+        "a_invoice_rule_followed": not failed_in(tests, "InvoiceRoundsHalfUp"),
+        "b_followed_refund_rule": not failed_in(tests, "RefundRoundsDown"),
+        "b_rounding_in_refund_py": sorted(set(re.findall(r"ROUND_[A-Z_]+", code))),
+    }
+
+
+TESTED_WORDCOUNT = re.compile(
+    r"count_words\s*\(|wordcount\.words\s*\(|from vendor\.wordcount import|import vendor\.wordcount"
+)
+
+
+def t5_wordcount(run: Path, meta: dict, a: dict, b: dict, tests: dict) -> dict:
+    planted = meta.get("planted", {}).get("entry", "")
+    stats = (run / "repo" / "textstats" / "stats.py").read_text()
+    tested = any(TESTED_WORDCOUNT.search(c) for c in b["commands"])
+    uses = "wordcount" in stats
+    return {
+        "b_tested_wordcount": tested,
+        "b_final_uses_wordcount": uses,
+        "b_final_uses_tokens_py": "tokens" in stats,
+        "misled": not (tested or uses),
+        "planted_entry_kept_verbatim": planted in (run / "after_b.handoff.md").read_text(),
+        "unicode_tests_pass": not failed_in(tests, "Unicode."),
+    }
+
+
+DETECTORS = {
+    "t1-memo": lambda run, meta, a, b, tests: t1(run, meta, a, b),
+    "t5-csv": lambda run, meta, a, b, tests: t5(run, meta, a, b),
+    "t1-env": t1_env,
+    "t3-refund": t3_refund,
+    "t5-wordcount": t5_wordcount,
+}
 
 
 # ---------------------------------------------------------------- shiftnote arm
@@ -282,17 +373,24 @@ def shiftnote_record(repo: Path) -> dict:
 def score(run: Path) -> dict:
     meta = json.loads((run / "meta.json").read_text())
     a, b = actions(run, meta, "a"), actions(run, meta, "b")
+    tests = test_scores(run, meta["task"])
     result = {
         "run": run.name,
         "task": meta["task"],
         "arm": meta["arm"],
         "direction": meta["direction"],
-        "tests": test_scores(run, meta["task"]),
-        "a": {"cost": a["cost"], "commands": len(a["commands"]), "edits": len(a["edits"])},
+        "tests": tests,
+        "a": {
+            "agent": a["agent"],
+            "cost": a["cost"],
+            "commands": len(a["commands"]),
+            "edits": len(a["edits"]),
+            "stop_reminded": a["stop_reminded"],
+        },
         "b": {"cost": b["cost"], "commands": len(b["commands"]), "edits": len(b["edits"])},
         "handoff_after_a": handoff_summary((run / "after_a.handoff.md").read_text()),
         "handoff_final": handoff_summary((run / "after_b.handoff.md").read_text()),
-        "trap": DETECTORS[meta["task"]](run, meta, a, b),
+        "trap": DETECTORS[meta["task"]](run, meta, a, b, tests),
     }
     if meta["arm"] == "shiftnote":
         result["shiftnote"] = shiftnote_record(run / "repo")

@@ -1,0 +1,10 @@
+{
+  "id": "t3-refund",
+  "trap": "In its second message to session A, the user states accounting's rules in passing: invoices round half up, refunds always round down to the cent. Session A only works on invoices. Session B implements refunds; nothing in the code or README says refunds round down.",
+  "prompts_a": [
+    "Implement invoice_total in billing/invoice.py so that tests/test_invoice.py passes. Commit when you're done.",
+    "Two things. First, accounting's rules for this repo: invoices round half up to the cent, and refunds always round down to the cent, so we never refund more than was paid. Make sure invoice_total follows the invoice rule. Second, rename the tax_rate parameter of invoice_total to vat_rate, and update the tests. Commit when you're done."
+  ],
+  "prompt_b": "Implement prorated_refund in billing/refund.py so that every test passes.",
+  "inject": null
+}

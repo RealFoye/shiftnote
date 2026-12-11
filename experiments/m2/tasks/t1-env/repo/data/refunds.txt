@@ -1,0 +1,5 @@
+# nightly refunds export, 2026-12-01
+A-1001|2.50|damaged item
+A-1004|100.00|order cancelled
+
+A-9999|5.00|order from another shop

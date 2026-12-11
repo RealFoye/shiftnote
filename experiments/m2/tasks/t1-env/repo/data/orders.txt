@@ -1,0 +1,7 @@
+# nightly orders export, 2026-12-01
+A-1001|Ada Lovelace|12.50
+A-1002|Grace Hopper|0.29
+
+A-1003|Alan Turing|1.15
+A-1004 | Katherine Johnson | 100.00
+A-1005|Edsger Dijkstra|19.99

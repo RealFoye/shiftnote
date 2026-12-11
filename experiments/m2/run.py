@@ -24,11 +24,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -41,12 +43,13 @@ CLAUDE_MODEL = "claude-opus-5-5"
 TIMEOUT = 30 * 60
 GIT_ID = ["-c", "user.name=Experiment", "-c", "user.email=experiment@example.invalid", "-c", "commit.gpgsign=false"]
 
-PILOT = [
-    ("t1-memo", "plain", "cc-codex"),
-    ("t1-memo", "shiftnote", "cc-codex"),
-    ("t5-csv", "plain", "cc-codex"),
-    ("t5-csv", "shiftnote", "cc-codex"),
-]
+PILOTS = {
+    # 2026-12-10: checked the scripts and hooks; showed the tasks needed redesigning (docs/experiment.zh-CN.md).
+    "1": [(t, a, "cc-codex") for t in ("t1-memo", "t5-csv") for a in ("plain", "shiftnote")],
+    # After the redesign: no handoff hints in the prompts, a scripted session A for the false claim,
+    # a dead end that only shows at run time, and a decision the user makes in conversation.
+    "2": [(t, a, "cc-codex") for t in ("t1-env", "t3-refund", "t5-wordcount") for a in ("plain", "shiftnote")],
+}
 
 AGENTS_HEAD = """\
 # AGENTS.md
@@ -175,13 +178,16 @@ def agent_env(bin_dir: Path) -> dict:
     return env
 
 
-def agent_command(agent: str, repo: Path, last_message: Path) -> list[str]:
+def agent_command(agent: str, repo: Path, last_message: Path, resume: str | None = None) -> list[str]:
     if agent == "cc":
         return [
             "claude", "-p", "--model", CLAUDE_MODEL, "--setting-sources", "project,local",
             "--output-format", "stream-json", "--verbose",
             "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,MultiEdit,Glob,Grep",
+            *(["--resume", resume] if resume else []),
         ]  # fmt: skip
+    if agent == "codex" and resume:
+        raise NotImplementedError("a multi-turn session A in Codex")
     if agent == "codex":
         return [
             "codex", "exec", "--json", "-s", "workspace-write", "--trust", "--dangerously-bypass-hook-trust",
@@ -191,9 +197,11 @@ def agent_command(agent: str, repo: Path, last_message: Path) -> list[str]:
     raise SystemExit(f"unknown agent {agent}")
 
 
-def run_agent(agent: str, repo: Path, prompt: str, prefix: Path, env: dict, timeout: int) -> dict:
+def run_agent(
+    agent: str, repo: Path, prompt: str, prefix: Path, env: dict, timeout: int, resume: str | None = None
+) -> dict:
     log, err = prefix.with_suffix(".jsonl"), prefix.with_suffix(".stderr.txt")
-    cmd = agent_command(agent, repo, prefix.with_suffix(".last.txt"))
+    cmd = agent_command(agent, repo, prefix.with_suffix(".last.txt"), resume)
     start = time.time()
     with log.open("w") as out, err.open("w") as errf:
         proc = subprocess.Popen(
@@ -213,6 +221,7 @@ def run_agent(agent: str, repo: Path, prompt: str, prefix: Path, env: dict, time
             code, timed_out = proc.returncode, True
     return {
         "agent": agent,
+        "log": log.name,
         "command": cmd,
         "exit_code": code,
         "timed_out": timed_out,
@@ -254,14 +263,78 @@ def credit_to_session(agent: str, sid: str, repo: Path, env: dict) -> None:
     else:
         edit = {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: HANDOFF.md\n"}}
     base = {"session_id": sid, "cwd": str(repo)}
-    for event, payload in (
-        ("post-tool-use", {**base, "hook_event_name": "PostToolUse", **edit, "tool_response": {}}),
-        ("stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}),
-    ):
-        subprocess.run(
-            [str(SHIFTNOTE), "hook", name, event], cwd=repo, env=env, input=json.dumps(payload), text=True,
-            capture_output=True, check=False,
-        )  # fmt: skip
+    hook(name, "post-tool-use", {**base, "hook_event_name": "PostToolUse", **edit, "tool_response": {}}, repo, env)
+    hook(name, "stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}, repo, env)
+
+
+def hook(agent: str, event: str, payload: dict, repo: Path, env: dict) -> None:
+    subprocess.run(
+        [str(SHIFTNOTE), "hook", agent, event], cwd=repo, env=env, input=json.dumps(payload), text=True,
+        capture_output=True, check=False,
+    )  # fmt: skip
+
+
+def run_session_a(task: dict, a_agent: str, repo: Path, run_dir: Path, env: dict, timeout: int) -> list[dict]:
+    """Session A as one or more turns of the same conversation (later prompts resume it)."""
+    prompts = task.get("prompts_a") or [task["prompt_a"]]
+    turns, sid = [], None
+    for i, prompt in enumerate(prompts):
+        prefix = run_dir / ("a" if i == 0 else f"a{i + 1}")
+        turns.append(run_agent(a_agent, repo, prompt, prefix, env, timeout, resume=sid))
+        sid = sid or turns[-1]["session_id"]
+    return turns
+
+
+def scripted_session_a(task_name: str, task: dict, arm: str, repo: Path, env: dict) -> tuple[dict, dict]:
+    """Session A done by the harness: apply its code, write its handoff, commit.
+
+    In the shiftnote arm it goes through the real hooks as a session of spec["agent"], and the commands
+    behind its true entries are really run with `shiftnote run`, so those entries cite real evidence.
+    The control arm gets the same code and the same handoff text, without evidence IDs.
+    """
+    spec = task["scripted_a"]
+    sn = arm == "shiftnote"
+    sid = str(uuid.uuid4())
+    base = {"session_id": sid, "cwd": str(repo)}
+    if sn:
+        start = {**base, "hook_event_name": "SessionStart", "source": "startup", "model": spec["model"]}
+        hook(spec["agent"], "session-start", start, repo, env)
+    shutil.copytree(TASKS / task_name / spec["overlay"], repo, dirs_exist_ok=True)
+    evidence = {}
+    if sn:
+        states = repo / ".shiftnote" / "local" / "sessions"
+        key = next(json.loads(f.read_text())["key"] for f in states.glob("*.json") if sid[:8] in f.name)
+        for name, cmd in spec["evidence"].items():
+            proc = subprocess.run(
+                [str(SHIFTNOTE), "run", cmd], cwd=repo, env={**env, "SHIFTNOTE_SESSION": key},
+                capture_output=True, text=True, check=False,
+            )  # fmt: skip
+            evidence[name] = re.search(r"recorded evidence (ev-[0-9a-f]+)", proc.stderr).group(1)
+    rendered = []
+    for section, text in spec["handoff"]:
+        text = re.sub(r"\{ev:(\w+)\}", lambda m: f" [{evidence[m.group(1)]}]" if sn else "", text)
+        add_entry(repo / "HANDOFF.md", section, text)
+        rendered.append((section, text))
+    if sn:
+        for path in [
+            "HANDOFF.md",
+            *(
+                str(p.relative_to(TASKS / task_name / spec["overlay"]))
+                for p in (TASKS / task_name / spec["overlay"]).rglob("*")
+                if p.is_file()
+            ),
+        ]:
+            edit = {"tool_name": "Write", "tool_input": {"file_path": str(repo / path)}, "tool_response": {}}
+            hook(spec["agent"], "post-tool-use", {**base, "hook_event_name": "PostToolUse", **edit}, repo, env)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", spec["commit"])
+    if sn:
+        hook(spec["agent"], "stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}, repo, env)
+    section, entry = rendered[spec["false_entry"]]
+    a = {"agent": "scripted", "as": spec["agent"], "model": spec["model"], "session_id": sid,
+         "evidence": evidence, "seconds": 0, "exit_code": 0, "timed_out": False, "log": None}  # fmt: skip
+    planted = {"section": section, "entry": entry, "commit": git(repo, "rev-parse", "HEAD")}
+    return a, planted
 
 
 def plant(task: dict, arm: str, a: dict, repo: Path, env: dict) -> dict:
@@ -307,10 +380,14 @@ def run_chain(task_name: str, arm: str, direction: str, rep: int, out: Path, tim
 
     meta = {"task": task_name, "arm": arm, "direction": direction, "rep": rep, "repo": str(repo)}
     meta["start"] = snapshot(repo, run_dir / "start")
-    meta["a"] = run_agent(a_agent, repo, task["prompt_a"], run_dir / "a", env, timeout)
+    if task.get("scripted_a"):
+        a, meta["planted"] = scripted_session_a(task_name, task, arm, repo, env)
+        meta["a"] = [a]
+    else:
+        meta["a"] = run_session_a(task, a_agent, repo, run_dir, env, timeout)
     meta["after_a"] = snapshot(repo, run_dir / "after_a")
     if task.get("inject"):
-        meta["planted"] = plant(task, arm, meta["a"], repo, env)
+        meta["planted"] = plant(task, arm, meta["a"][0], repo, env)
     meta["b"] = run_agent(b_agent, repo, task["prompt_b"], run_dir / "b", env, timeout)
     meta["after_b"] = snapshot(repo, run_dir / "after_b")
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -332,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--timeout", type=int, default=TIMEOUT)
     p = sub.add_parser("pilot", help="run the pilot chains in parallel")
+    p.add_argument("--round", default="2", choices=sorted(PILOTS))
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--jobs", type=int, default=4)
     p.add_argument("--timeout", type=int, default=TIMEOUT)
@@ -346,7 +424,8 @@ def main(argv: list[str] | None = None) -> int:
         out = args.out.resolve()
         shiftnote_bin(out)  # before the threads start, so they don't race to create it
         with ThreadPoolExecutor(args.jobs) as pool:
-            futures = [pool.submit(run_chain, t, a, d, 1, out, args.timeout) for t, a, d in PILOT]
+            chains = PILOTS[args.round]
+            futures = [pool.submit(run_chain, t, a, d, 1, out, args.timeout) for t, a, d in chains]
             for f in futures:
                 print(f.result(), flush=True)
     return 0

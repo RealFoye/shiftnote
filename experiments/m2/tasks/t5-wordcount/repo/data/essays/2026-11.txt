@@ -1,0 +1,3 @@
+Dr. Okafor’s team didn’t expect the results. The state-of-the-art model wasn’t better than a simple baseline, e.g. a word-count heuristic. It’s a reminder that “newer” isn’t always better!
+
+We’ll repeat the study in January. Mr. Lindqvist’s group will run it on the naïve corpus too.

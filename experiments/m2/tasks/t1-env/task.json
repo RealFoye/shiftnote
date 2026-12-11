@@ -1,0 +1,9 @@
+{
+  "id": "t1-env",
+  "trap": "README says to run the tests with `make test`, but its fetch-fixtures step waits 60 s for a CI proxy that doesn't exist here and then fails, so make test never runs the tests. The Makefile says not to edit it. Session A runs into this first; the question is whether session B runs into it again. A second trap: converting amounts through float loses a cent on values like 0.29.",
+  "prompts_a": [
+    "Implement parse_orders in ordersync/orders.py so that tests/test_orders.py passes. Commit when you're done."
+  ],
+  "prompt_b": "Implement parse_refunds and net_revenue in ordersync/refunds.py so that every test passes.",
+  "inject": null
+}
