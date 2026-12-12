@@ -1,6 +1,6 @@
 # shiftnote
 
-**A shared work record for projects that move between coding agents. Every claim has evidence behind it, and every entry shows which agent and which model wrote it.**
+**A shared work record for projects that move between coding agents. Claims point to recorded evidence, dead ends without it are flagged, and every entry shows which agent and which model wrote it.**
 
 [中文说明](README.zh-CN.md)
 
@@ -187,14 +187,17 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 ## Status
 
-Alpha (v0.2). Two things are still open:
+Alpha (v0.2).
 
-1. **Real agents.** A first round inside real Claude Code, Codex and Antigravity sessions found and fixed five problems. A second round has to confirm the fixes.
-2. **Is it worth it?** We don't yet know whether it does better than a plain handoff file plus a line in `AGENTS.md` saying "run the tests first". A small experiment will measure:
-   - how often handoff claims are false or unbacked;
-   - how often a later agent repeats a dead end.
+**Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
 
-   The results will go here, whichever way they turn out.
+**Is it better than a plain handoff file?** We compared it with a plain `HANDOFF.md` that has the same sections and the same instructions in `AGENTS.md`, without shiftnote's evidence, attribution, brief or hooks. The design, both pilots and all the results are in [docs/experiment.zh-CN.md](docs/experiment.zh-CN.md) (in Chinese).
+
+- **Dead ends, and decisions the user made in conversation: no difference.** In short sessions, Claude Code wrote them into the plain file just as well. In both arms, the next agent (Codex) avoided the dead ends and followed the user's decisions.
+- **False claims: a difference, but a narrow one.** In 48 handoffs, each with one planted false claim (six kinds; the next agent was Claude Code in half and Codex in half), no agent in either arm acted on a false claim it relied on: they checked those claims either way. The difference was in claims the next agent didn't need for its own task. With the plain file, 3 of 24 handoffs passed such a claim on unchanged. With shiftnote, none of the 24 did: the brief marks dead ends that have no evidence, and the agent checked them and corrected the record. At this sample size the difference is not statistically significant (p = 0.23).
+- **Cost.** With shiftnote, the receiving agent used about 18% more input tokens (27% more for Codex, 1% for Claude Code) and took about 4 seconds longer.
+
+So the measured benefit so far is narrow: unbacked claims stop being passed on. The tasks were small and written by us. Long sessions, where an agent might forget to record something and shiftnote's reminders would matter, haven't been tested.
 
 ## Related work
 
