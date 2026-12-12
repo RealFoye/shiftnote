@@ -39,7 +39,20 @@ EMAIL = re.compile(
 )
 # Addresses that can't reach a person: GitHub's no-reply addresses and the reserved example and test domains
 # (RFC 2606 / RFC 6761).
-SAFE_EMAIL_DOMAINS = ("users.noreply.github.com", "noreply.github.com", "example.com", "example.org", "example.net")
+SAFE_EMAIL_DOMAINS = (
+    "users.noreply.github.com",
+    "noreply.github.com",
+    "example.com",
+    "example.org",
+    "example.net",
+    # Not reserved, but used only for made-up contacts (Zoë Müller, José Núñez...) in the M2 experiment fixture
+    # experiments/m2/tasks/c6-encoding/repo/data/contacts.csv and its task.json, and in evidence that prints them.
+    # The experiment already ran on these files, so they stay as they are.
+    "example.de",
+    "example.es",
+    "example.dk",
+    "example.mx",
+)
 SAFE_EMAIL_TLDS = (".example", ".invalid", ".test", ".localhost")
 
 # Credential formats with a known prefix. Same families as shiftnote's own redaction (src/shiftnote/util.py),
