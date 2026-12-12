@@ -108,7 +108,8 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
         return None
 
     state = capture(root)
-    cur["turns_since_handoff"] = 0 if changed_handoff else cur.get("turns_since_handoff", 0) + 1
+    touched = changed_handoff or cur.pop("handoff_changed_this_turn", False)
+    cur["turns_since_handoff"] = 0 if touched else cur.get("turns_since_handoff", 0) + 1
 
     why, optional = None, False
     if cfg.require_update != "never":

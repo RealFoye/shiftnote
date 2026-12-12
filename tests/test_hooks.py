@@ -203,6 +203,19 @@ def test_turn_reminder_catches_talk_only_sessions(repo):
     assert all_states(repo)[0]["turns_since_handoff"] == 0
 
 
+def test_handoff_edits_seen_mid_turn_reset_the_turn_reminder(repo):
+    """Regression: PostToolUse saw the handoff edit first, so Stop found nothing new and kept counting turns."""
+    set_config(repo, handoff="remind_after_turns = 2")
+    save(repo, load_config(repo))
+    claude(repo, "session-start")
+    for i in range(3):
+        append_handoff(repo, f"decision {i}")
+        done = {"file_path": str(repo / "HANDOFF.md")}
+        claude(repo, "post-tool-use", tool_name="Edit", tool_input=done, tool_response={})
+        assert claude(repo, "stop") is None, f"reminded in turn {i + 1} although HANDOFF.md was updated"
+    assert all_states(repo)[0]["turns_since_handoff"] == 0
+
+
 def test_first_stop_uses_the_session_start(repo):
     claude(repo, "session-start")
     write(repo, "src.txt", "v2\n")

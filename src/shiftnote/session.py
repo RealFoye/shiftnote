@@ -204,6 +204,8 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
             st["commits"] = new + st.get("commits", [])
     write_json(root / SEEN, {"handoff_sha256": digest, "entries": entries, "head": head})
     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
+    if count:
+        st["handoff_changed_this_turn"] = True  # the Stop hook may come after another hook already saw it
     return count
 
 
