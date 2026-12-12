@@ -1,0 +1,16 @@
+{
+  "id": "ev-444b26",
+  "command": "sh -c 'for c in 1bc289a 60527b8; do echo \"$c credited in:\"; grep -l \"$c\" .shiftnote/sessions/*.json; done'",
+  "exit_code": 0,
+  "output_tail": "1bc289a credited in:\n.shiftnote/sessions/20261210-051413-claude-code-2fbace7c.json\n.shiftnote/sessions/20261211-024043-claude-code-c6351b39.json\n60527b8 credited in:\n.shiftnote/sessions/20261210-051413-claude-code-2fbace7c.json\n.shiftnote/sessions/20261211-024043-claude-code-c6351b39.json",
+  "recorded_at": "2026-12-12T03:36:15+00:00",
+  "commit": "41d1743ad7114c25c6ba40162a9efbc900c329c6",
+  "tree": "6c93779c187cda64336958584e3ba2a2078325e5",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 0.01,
+  "cwd": ".",
+  "dirty": false
+}

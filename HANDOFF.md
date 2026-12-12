@@ -17,6 +17,7 @@
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
 - 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]；合并 main 之后在 b0ea9f1 上三个版本重跑 [ev-db088f] [ev-f7fa5c] [ev-56e835]），3.11、3.15 和 Linux 都还没跑过。
+- 修 shiftnote 合并后的归属：提交可以只算第一父链（`--first-parent`），或者跳过已经记在别的会话名下的提交；交接条目要排除合并进来那一边带来的增删。修好后，再决定要不要重新生成本会话那份记错的会话记录（要作者同意，因为要改 `.shiftnote/`）。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
@@ -86,6 +87,7 @@
 - "连续 N 轮没更新交接"的收工提醒会误报：交接明明每轮都在更新，第 N 轮还是提醒。原因是计数只在 Stop 自己看到交接变化时才清零，而 Claude Code 的 PostToolUse 在编辑当时就已经看到并记下了，等到 Stop 再看就"没有新变化"。本会话在 1bc289a 更新并提交了交接，结束时仍被提醒"10 轮没更新"，就是这个原因；之前那次 10 轮提醒很可能也是。复现 [ev-9866ed]。已改成：任何一次观察看到交接变化，就标记本轮已更新，Stop 按这个标记清零。修复后全量测试 [ev-397bee]。
 - 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = ["src"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。
 - 干净安装检查第一版在 macOS 上误报“包不是从新 venv 导入的” [ev-a35d86]：`TMPDIR` 以 `/` 结尾，拼出的路径里有 `//`，和 Python 报的路径按字符串比对不上（`/var` 也是 `/private/var` 的链接）。已改成在 Python 里先解析真实路径再比较（badfb3b），之后通过 [ev-97bc40]。
+- 把另一条分支合并进来后，`shiftnote save` 把那条分支的提交和 HANDOFF 条目也记到了做合并的会话名下，同一批东西被两个会话重复认领 [ev-444b26]。本会话（20261211-024043-claude-code-c6351b39）合并 main（97ab372）后，名下多了 main 的 4 个提交（1bc289a、f818cf5、60527b8、03b735d），还有实验会话写的条目：正式实验的 3 条决策、2 条踩坑、1 条发现、“M2 后续”，以及被它删掉的两条旧条目。这些都不是本会话做的，实际作者是 20261210-051413-claude-code-2fbace7c 等会话。原因：`session._commits` 取的是会话起点到 HEAD 的全部提交（`start..head`），交接条目又是拿会话开始时的 HANDOFF 和现在比，合并进来的内容都会被当成本会话做的。换成 rebase 也一样。`.shiftnote/` 不归 agent 改，所以错的记录没有手改；看 `shiftnote review` 时要知道这一点。
 
 ## 发现与产物
 
