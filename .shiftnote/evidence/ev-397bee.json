@@ -1,0 +1,22 @@
+{
+  "id": "ev-397bee",
+  "command": ".venv/bin/python -m pytest -q",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 53%]\n...............................................................          [100%]\n135 passed in 30.71s",
+  "recorded_at": "2026-12-12T03:22:54+00:00",
+  "commit": "f818cf550709c064dc3ae8b430ffcc9350a743f3",
+  "tree": "498f09b226bb9588f0c270417d419d3fd75dc822",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-051413-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 30.84,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-397bee.patch",
+  "changed_files": [
+    "src/shiftnote/hooks.py",
+    "src/shiftnote/session.py",
+    "tests/test_hooks.py"
+  ]
+}

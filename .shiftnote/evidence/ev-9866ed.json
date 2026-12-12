@@ -1,0 +1,20 @@
+{
+  "id": "ev-9866ed",
+  "command": ".venv/bin/python -m pytest -q tests/test_hooks.py -k mid_turn",
+  "exit_code": 1,
+  "output_tail": "F                                                                        [100%]\n=================================== FAILURES ===================================\n___________ test_handoff_edits_seen_mid_turn_reset_the_turn_reminder ___________\n\nrepo = PosixPath('/private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/pytest-of-foye/pytest-143/test_handoff_edits_seen_mid_tu0/proj')\n\n    def test_handoff_edits_seen_mid_turn_reset_the_turn_reminder(repo):\n        \"\"\"Regression: PostToolUse saw the handoff edit first, so Stop found nothing new and kept counting turns.\"\"\"\n        set_config(repo, handoff=\"remind_after_turns = 2\")\n        save(repo, load_config(repo))\n        claude(repo, \"session-start\")\n        for i in range(3):\n            append_handoff(repo, f\"decision {i}\")\n            done = {\"file_path\": str(repo / \"HANDOFF.md\")}\n            claude(repo, \"post-tool-use\", tool_name=\"Edit\", tool_input=done, tool_response={})\n>           assert claude(repo, \"stop\") is None, f\"reminded in turn {i + 1} although HANDOFF.md was updated\"\nE           AssertionError: reminded in turn 2 although HANDOFF.md was updated\nE           assert {'decision': 'block', 'reason': 'shiftnote: before you stop, update HANDOFF.md so the next agent, or a human reviewer,...done or that tests pass: shiftnote records check results itself.\\nIf nothing new is worth recording, just stop again.'} is None\nE            +  where {'decision': 'block', 'reason': 'shiftnote: before you stop, update HANDOFF.md so the next agent, or a human reviewer,...done or that tests pass: shiftnote records check results itself.\\nIf nothing new is worth recording, just stop again.'} = claude(PosixPath('/private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/pytest-of-foye/pytest-143/test_handoff_edits_seen_mid_tu0/proj'), 'stop')\n\ntests/test_hooks.py:215: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_hooks.py::test_handoff_edits_seen_mid_turn_reset_the_turn_reminder\n1 failed, 29 deselected in 1.31s",
+  "recorded_at": "2026-12-12T03:22:17+00:00",
+  "commit": "f818cf550709c064dc3ae8b430ffcc9350a743f3",
+  "tree": "9ed307910e162eef56593af197dcdf5bfa7eab4a",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-051413-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 1.47,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-9866ed.patch",
+  "changed_files": [
+    "tests/test_hooks.py"
+  ]
+}
