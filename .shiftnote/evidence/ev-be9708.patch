@@ -1,0 +1,38 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3fe64d0..214b6b9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -34,7 +34,8 @@ released, so this entry describes everything that exists now.
+   so collaborators without shiftnote see no errors. `--local` installs hooks for one machine only.
+ - `shiftnote doctor` checks the setup and, from the payloads the hooks keep locally, whether each agent's hooks
+   actually fire, including Codex hooks that changed and need to be trusted again.
+-- Tested in real Claude Code, Codex and Antigravity sessions (2026-12-10). Fixes from those runs:
++- Tested in real Claude Code, Codex and Antigravity sessions (2026-12-10) and while running the experiment below.
++  Fixes from those runs:
+   - exit codes are read where each agent really reports them: Codex's session log, looked up by `tool_use_id`,
+     and Antigravity's undocumented `result` field. Unknown codes are recorded as unknown, never as 0;
+   - agents working side by side keep separate sessions and credit;
+@@ -42,14 +43,20 @@ released, so this entry describes everything that exists now.
+   - quoted `|` is no longer split as a pipe;
+   - snapshots see same-size edits made within a second;
+   - snapshots work when `.git` is read-only (Codex's workspace-write sandbox), by writing objects to
+-    `.shiftnote/local/objects`.
++    `.shiftnote/local/objects`;
++  - the "N turns without a handoff update" reminder no longer fires when the handoff was updated every turn but
++    the edit was already seen by an earlier hook in the same turn.
+ 
+ ### Project
+ 
+ - English and Chinese READMEs, design notes and a survey of related projects (`docs/`), and a two-agent demo
+   (`examples/demo.sh`).
+-- A controlled experiment comparing shiftnote with a plain handoff document is in progress (`experiments/m2/`,
+-  `docs/experiment.zh-CN.md`). Two pilots have run; the full results are not in yet.
++- A controlled experiment compared shiftnote with a plain handoff document that has the same sections
++  (`experiments/m2/`, results in `docs/experiment.zh-CN.md` and the README's Status section). Two pilots found no
++  difference for dead ends or decisions the user made in conversation. In 48 handoffs with one planted false claim
++  each, no agent in either arm acted on a false claim it relied on; claims the next agent didn't need were passed
++  on unchanged in 3 of 24 plain handoffs and 0 of 24 with shiftnote (p = 0.23, not significant). The next agent
++  used about 18% more input tokens with shiftnote.
+ - Checks before pushing or releasing:
+   - `scripts/check_privacy.py` scans the files git would commit for home-folder paths, email addresses and API
+     keys or tokens, and runs on every `pytest` run (`tests/test_privacy.py`);

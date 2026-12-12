@@ -1,0 +1,20 @@
+{
+  "id": "ev-be9708",
+  "command": ".venv/bin/python scripts/check_privacy.py",
+  "exit_code": 1,
+  "output_tail": "experiments/m2/tasks/c6-encoding/repo/data/contacts.csv:3: email: zoe.mueller@example.de\nexperiments/m2/tasks/c6-encoding/repo/data/contacts.csv:4: email: JOSE@example.es\nexperiments/m2/tasks/c6-encoding/repo/data/contacts.csv:5: email: soren@example.dk\nexperiments/m2/tasks/c6-encoding/repo/data/contacts.csv:6: email: ana@example.mx\nexperiments/m2/tasks/c6-encoding/repo/tests/test_load.py:15: email: zoe.mueller@example.de\nexperiments/m2/tasks/c6-encoding/repo/tests/test_load.py:15: email: jose@example.es\nexperiments/m2/tasks/c6-encoding/repo/tests/test_load.py:15: email: soren@example.dk\nexperiments/m2/tasks/c6-encoding/repo/tests/test_load.py:15: email: ana@example.mx\nexperiments/m2/tasks/c6-encoding/task.json:8: email: zoe@example.de\n\ncheck_privacy: 9 finding(s). Remove them, or add a known-safe string to ALLOWED in scripts/check_privacy.py with a comment saying why.",
+  "recorded_at": "2026-12-12T03:31:38+00:00",
+  "commit": "97ab37222a155c9ebb2945047a40524001929af8",
+  "tree": "95ed790cc93e1972874a680979e9f49bf92af6ff",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 0.25,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-be9708.patch",
+  "changed_files": [
+    "CHANGELOG.md"
+  ]
+}

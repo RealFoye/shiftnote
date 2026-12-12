@@ -1,0 +1,16 @@
+{
+  "id": "ev-f7fa5c",
+  "command": "sh scripts/clean_install_check.sh",
+  "exit_code": 0,
+  "output_tail": "note: uncommitted changes are not part of this check; it tests commit b0ea9f1 only.\n\n== export b0ea9f1 to /var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.HSNIs5\n\n== fresh venv with Python 3.13.0\n\n== tests, importing the installed package\n........................................................................ [ 43%]\n........................................................................ [ 87%]\n....................                                                     [100%]\n164 passed in 28.41s\ninstalled package: /private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.HSNIs5/.venv/lib/python3.13/site-packages/shiftnote/__init__.py\n\n== shiftnote --version\nshiftnote 0.2.0\n\n== shiftnote doctor\nshiftnote doctor\n\n[ok  ] shiftnote found in .venv/bin/shiftnote (shared hooks fall back to it)\n[ok  ] config: 2 check(s): tests, lint\n[ok  ] AGENTS.md has the handoff protocol\n[ok  ] claude-code: hooks in .claude/settings.json, shared\n[WARN] claude-code: hooks installed but never fired here\n       fix: start a new Claude Code session in this folder (and trust the folder if asked)\n[ok  ] codex: hooks in .codex/hooks.json, shared\n[WARN] codex: hooks installed but never fired here\n       fix: in Codex, run /hooks and trust the shiftnote hooks, then start a new session\n[ok  ] antigravity: hooks in .agents/hooks.json, shared\n[WARN] antigravity: hooks installed but never fired here\n       fix: start a new Antigravity session here; /hooks lists what it loaded\n\n0 problem(s), 3 warning(s).\n\nclean install check: PASS (commit b0ea9f1, Python 3.13.0)",
+  "recorded_at": "2026-12-12T03:34:02+00:00",
+  "commit": "b0ea9f1f16857817f30ec270b74d99b4e8cb79b2",
+  "tree": "dd9c2785297dbb9404a1f7da9eb62b6fc0293dff",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 35.59,
+  "cwd": ".",
+  "dirty": false
+}

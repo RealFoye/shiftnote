@@ -16,7 +16,7 @@
   - 长会话里的收工提醒，两轮试点都没触发过；
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
-- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（最后一次提交 ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]），3.11、3.15 和 Linux 都还没跑过。
+- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]；合并 main 之后在 b0ea9f1 上三个版本重跑 [ev-db088f] [ev-f7fa5c] [ev-56e835]），3.11、3.15 和 Linux 都还没跑过。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
@@ -55,6 +55,8 @@
 - 2026-12-11 干净安装检查（scripts/clean_install_check.sh）让测试导入 pip 装好的包（`pytest -o pythonpath=`），不从 src/ 导入，并核对导入位置在新 venv 里。agent 决定。理由：pyproject 让 pytest 从 src/ 导入，这样测不出打包时漏掉的文件。导出后先 `git init` 并提交一次再跑，因为 `shiftnote doctor` 和隐私检查都要在 git 仓库里跑，这样也更接近别人 clone 下来的样子。
 - 2026-12-11 CI（.github/workflows/test.yml）跑 ubuntu-latest、macos-latest × Python 3.11–3.15，命令和 AGENTS.md 里的 tests、lint 检查相同。agent 决定。干净安装检查没放进 CI：任务只要求测试和 lint；它要联网装依赖，留到发布前在本机跑。
 - 2026-12-11 CHANGELOG.md 的 0.2.0 标为“未发布”。agent 决定。理由：版本号从第一次提交起就是 0.2.0，之前没有发布过任何版本，所以这一条写的是现有的全部功能。
+- 2026-12-12 用 merge 而不是 rebase 把本地 main（1bc289a…03b735d）合进 claude/blissful-bouman-606676（97ab372）。agent 决定，开源项目会话转达作者“接着做”时说 rebase 或 merge 都行。理由：`.shiftnote/sessions/` 按提交号记归属，rebase 会改掉这条分支上已记录的提交号。冲突只在 HANDOFF.md 和 `.shiftnote/status.json`：HANDOFF 两边的条目都保留，main 那条“推到 GitHub 之前补齐四项检查”换成了“推送后看 CI”；status.json 由合并后的 `shiftnote save` 重新生成。
+- 2026-12-12 隐私检查放行 example.de、example.es、example.dk、example.mx 四个邮箱域名。agent 决定。理由：合并 main 后扫描报了 9 处 [ev-be9708]，全是 experiments/m2/tasks/c6-encoding 里虚构联系人的邮箱（和那次扫描自己的输出）；这几个域名不在保留域名里，但实验已经用这些文件跑完，改夹具会让提交的任务和实际测的不一致。放行后通过 [ev-902308]。
 
 ## 否决的方案
 
@@ -131,6 +133,7 @@
   - 测完已清理：48 条链留下的 Codex 会话、信任记录、Claude Code 会话记录，还有两次检测额度时留下的会话。清理后核对过：config.toml 里只少了实验加的条目；作者自己后来改的设置（模型、tripo MCP、用户级 hook 等）都没动。
 - 2026-12-11 隐私扫描（git 会提交的全部文件）：除白名单外没有命中，全部测试通过 [ev-af9cc2]。`.shiftnote/evidence/` 和 `.shiftnote/sessions/` 里没有家目录路径、真实邮箱或密钥。唯一的本机绝对路径是临时目录 `/private/tmp/claude-501/s/293988340993/scratchpad/...`（不含用户名），出现在 ev-7393bd、ev-b53158、ev-e32d51、ev-ed5fcb 四条证据的命令或输出里。按规则它不算个人路径，脚本不报，证据文件没有改。
 - 两份 README 本来就不完全一致：中文版没有“配置”和“相关工作”两节，开头的语言链接也不是作者规则里的“English | 简体中文”格式。这次没动这些，只在两边加了内容一致的“开发”一节。
+- 2026-12-12 合并 main 后的隐私扫描：experiments/m2/ 里已提交的 results/ 和 tasks/ 没有家目录路径，也没有 `/private`、`/var/folders` 这类本机路径；`experiments/m2/runs/`（原始会话记录）被 experiments/m2/.gitignore 忽略，扫描不会碰到。唯一的命中是上面那些虚构邮箱。
 
 ## 目标修改提议
 

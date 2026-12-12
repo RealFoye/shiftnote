@@ -1,0 +1,16 @@
+{
+  "id": "ev-56e835",
+  "command": "sh scripts/clean_install_check.sh",
+  "exit_code": 0,
+  "output_tail": "note: uncommitted changes are not part of this check; it tests commit b0ea9f1 only.\n\n== export b0ea9f1 to /var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.YBwsmr\n\n== fresh venv with Python 3.14.6\nWARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1082)'))': /simple/pytest/\n\n== tests, importing the installed package\n........................................................................ [ 43%]\n........................................................................ [ 87%]\n....................                                                     [100%]\n164 passed in 34.07s\ninstalled package: /private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.YBwsmr/.venv/lib/python3.14/site-packages/shiftnote/__init__.py\n\n== shiftnote --version\nshiftnote 0.2.0\n\n== shiftnote doctor\nshiftnote doctor\n\n[ok  ] shiftnote found in .venv/bin/shiftnote (shared hooks fall back to it)\n[ok  ] config: 2 check(s): tests, lint\n[ok  ] AGENTS.md has the handoff protocol\n[ok  ] claude-code: hooks in .claude/settings.json, shared\n[WARN] claude-code: hooks installed but never fired here\n       fix: start a new Claude Code session in this folder (and trust the folder if asked)\n[ok  ] codex: hooks in .codex/hooks.json, shared\n[WARN] codex: hooks installed but never fired here\n       fix: in Codex, run /hooks and trust the shiftnote hooks, then start a new session\n[ok  ] antigravity: hooks in .agents/hooks.json, shared\n[WARN] antigravity: hooks installed but never fired here\n       fix: start a new Antigravity session here; /hooks lists what it loaded\n\n0 problem(s), 3 warning(s).\n\nclean install check: PASS (commit b0ea9f1, Python 3.14.6)",
+  "recorded_at": "2026-12-12T03:34:59+00:00",
+  "commit": "b0ea9f1f16857817f30ec270b74d99b4e8cb79b2",
+  "tree": "53e1b2cea9f1afff59e70811619e940b7c7a4461",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 57.0,
+  "cwd": ".",
+  "dirty": false
+}

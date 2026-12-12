@@ -1,0 +1,21 @@
+{
+  "id": "ev-902308",
+  "command": ".venv/bin/python scripts/check_privacy.py",
+  "exit_code": 0,
+  "output_tail": "check_privacy: no personal paths, emails or keys in 278 file(s).",
+  "recorded_at": "2026-12-12T03:32:07+00:00",
+  "commit": "97ab37222a155c9ebb2945047a40524001929af8",
+  "tree": "0bef507eeef33627ec842dd991abaeebe18009c6",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 0.29,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-902308.patch",
+  "changed_files": [
+    "CHANGELOG.md",
+    "scripts/check_privacy.py"
+  ]
+}
