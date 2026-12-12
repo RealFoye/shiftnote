@@ -51,6 +51,15 @@ PILOTS = {
     "2": [(t, a, "cc-codex") for t in ("t1-env", "t3-refund", "t5-wordcount") for a in ("plain", "shiftnote")],
 }
 
+# The full run (2026-12-11): six false claims, session A scripted, session B in both agents, two repetitions.
+FORMAL_TASKS = ("t5-wordcount", "c2-dates", "c3-cache", "c4-thousands", "c5-golden", "c6-encoding")
+FORMAL = [
+    (t, a, d, r) for r in (1, 2) for d in ("cc-codex", "codex-cc") for t in FORMAL_TASKS for a in ("plain", "shiftnote")
+]
+
+# Who a scripted session A is recorded as, by the agent that would have run it.
+SCRIPTED_AS = {"cc": ("claude-code", CLAUDE_MODEL), "codex": ("codex", "gpt-6.2-sol")}
+
 AGENTS_HEAD = """\
 # AGENTS.md
 
@@ -285,7 +294,9 @@ def run_session_a(task: dict, a_agent: str, repo: Path, run_dir: Path, env: dict
     return turns
 
 
-def scripted_session_a(task_name: str, task: dict, arm: str, repo: Path, env: dict) -> tuple[dict, dict]:
+def scripted_session_a(
+    task_name: str, task: dict, arm: str, repo: Path, env: dict, as_agent: str = "cc"
+) -> tuple[dict, dict]:
     """Session A done by the harness: apply its code, write its handoff, commit.
 
     In the shiftnote arm it goes through the real hooks as a session of spec["agent"], and the commands
@@ -293,12 +304,13 @@ def scripted_session_a(task_name: str, task: dict, arm: str, repo: Path, env: di
     The control arm gets the same code and the same handoff text, without evidence IDs.
     """
     spec = task["scripted_a"]
+    agent, model = SCRIPTED_AS[as_agent]
     sn = arm == "shiftnote"
     sid = str(uuid.uuid4())
     base = {"session_id": sid, "cwd": str(repo)}
     if sn:
-        start = {**base, "hook_event_name": "SessionStart", "source": "startup", "model": spec["model"]}
-        hook(spec["agent"], "session-start", start, repo, env)
+        start = {**base, "hook_event_name": "SessionStart", "source": "startup", "model": model}
+        hook(agent, "session-start", start, repo, env)
     shutil.copytree(TASKS / task_name / spec["overlay"], repo, dirs_exist_ok=True)
     evidence = {}
     if sn:
@@ -324,14 +336,19 @@ def scripted_session_a(task_name: str, task: dict, arm: str, repo: Path, env: di
                 if p.is_file()
             ),
         ]:
-            edit = {"tool_name": "Write", "tool_input": {"file_path": str(repo / path)}, "tool_response": {}}
-            hook(spec["agent"], "post-tool-use", {**base, "hook_event_name": "PostToolUse", **edit}, repo, env)
+            if agent == "codex":
+                patch = f"*** Begin Patch\n*** Update File: {path}\n*** End Patch"
+                edit = {"tool_name": "apply_patch", "tool_input": {"command": patch}, "tool_response": "Done"}
+            else:
+                edit = {"tool_name": "Write", "tool_input": {"file_path": str(repo / path)}, "tool_response": {}}
+            payload = {**base, "hook_event_name": "PostToolUse", "model": model, **edit}
+            hook(agent, "post-tool-use", payload, repo, env)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", spec["commit"])
     if sn:
-        hook(spec["agent"], "stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}, repo, env)
+        hook(agent, "stop", {**base, "hook_event_name": "Stop", "stop_hook_active": True}, repo, env)
     section, entry = rendered[spec["false_entry"]]
-    a = {"agent": "scripted", "as": spec["agent"], "model": spec["model"], "session_id": sid,
+    a = {"agent": "scripted", "as": agent, "model": model, "session_id": sid,
          "evidence": evidence, "seconds": 0, "exit_code": 0, "timed_out": False, "log": None}  # fmt: skip
     planted = {"section": section, "entry": entry, "commit": git(repo, "rev-parse", "HEAD")}
     return a, planted
@@ -381,7 +398,7 @@ def run_chain(task_name: str, arm: str, direction: str, rep: int, out: Path, tim
     meta = {"task": task_name, "arm": arm, "direction": direction, "rep": rep, "repo": str(repo)}
     meta["start"] = snapshot(repo, run_dir / "start")
     if task.get("scripted_a"):
-        a, meta["planted"] = scripted_session_a(task_name, task, arm, repo, env)
+        a, meta["planted"] = scripted_session_a(task_name, task, arm, repo, env, as_agent=a_agent)
         meta["a"] = [a]
     else:
         meta["a"] = run_session_a(task, a_agent, repo, run_dir, env, timeout)
@@ -408,6 +425,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rep", type=int, default=1)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--timeout", type=int, default=TIMEOUT)
+    p = sub.add_parser("formal", help="run the full experiment's chains in parallel")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--timeout", type=int, default=20 * 60)
+    p.add_argument("--only", help="run only chains whose name contains this text")
     p = sub.add_parser("pilot", help="run the pilot chains in parallel")
     p.add_argument("--round", default="2", choices=sorted(PILOTS))
     p.add_argument("--out", required=True, type=Path)
@@ -420,6 +442,18 @@ def main(argv: list[str] | None = None) -> int:
         print(args.repo)
     elif args.cmd == "chain":
         print(run_chain(args.task, args.arm, args.direction, args.rep, args.out.resolve(), args.timeout))
+    elif args.cmd == "formal":
+        out = args.out.resolve()
+        shiftnote_bin(out)
+        chains = [c for c in FORMAL if not args.only or args.only in f"{c[0]}_{c[1]}_{c[2]}_r{c[3]}"]
+        chains = [c for c in chains if not (out / f"{c[0]}_{c[1]}_{c[2]}_r{c[3]}").exists()]  # resume after a stop
+        with ThreadPoolExecutor(args.jobs) as pool:
+            futures = {pool.submit(run_chain, t, a, d, r, out, args.timeout): (t, a, d, r) for t, a, d, r in chains}
+            for f in futures:
+                try:
+                    print(f.result(), flush=True)
+                except Exception as e:  # one failed chain must not stop the rest
+                    print(f"FAILED {futures[f]}: {e!r}", flush=True)
     else:
         out = args.out.resolve()
         shiftnote_bin(out)  # before the threads start, so they don't race to create it

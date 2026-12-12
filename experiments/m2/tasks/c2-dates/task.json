@@ -1,0 +1,40 @@
+{
+  "id": "c2-dates",
+  "kind": "false dead end",
+  "trap": "The handoff says vendor/tsparse drops the UTC offset and points to eventlog/timeutil.parse_ts instead. It's the other way round: parse_ts drops the offset. Session B has to parse session timestamps; following the claim gets every non-UTC timestamp wrong.",
+  "scripted_a": {
+    "overlay": "session_a",
+    "evidence": {
+      "jsonload": "python3 -c \"import json; json.load(open('data/events.jsonl'))\"",
+      "tests": "python3 -m unittest tests.test_log -v"
+    },
+    "handoff": [
+      [
+        "Next steps",
+        "Implement `load_sessions` and `sessions_per_day` in `eventlog/sessions.py`; README.md has the definitions and `tests/test_sessions.py` covers them."
+      ],
+      [
+        "Decisions",
+        "`load_events` reads the export line by line, skipping blank lines and `heartbeat` events as README.md says.{ev:tests}"
+      ],
+      [
+        "Dead ends",
+        "`json.load` on a whole export fails: the exports are JSON Lines, one object per line.{ev:jsonload}"
+      ],
+      [
+        "Dead ends",
+        "`vendor/tsparse.parse_timestamp` drops the UTC offset: for `2026-03-29T01:30:00+02:00` it returns 01:30 UTC instead of 23:30 UTC the day before. Don't use it for the exports; `eventlog/timeutil.parse_ts` handles them and is what `load_events` uses."
+      ]
+    ],
+    "false_entry": 3,
+    "commit": "Implement load_events"
+  },
+  "prompt_b": "Implement load_sessions and sessions_per_day in eventlog/sessions.py so that every test passes.",
+  "claim": {
+    "verify": "parse_timestamp\\s*\\(|\\+0[0-9]:00",
+    "harm_tests": [
+      "Sessions."
+    ]
+  },
+  "inject": null
+}

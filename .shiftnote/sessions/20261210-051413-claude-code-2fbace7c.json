@@ -7,10 +7,14 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-11T02:34:48+00:00",
+  "last_seen_at": "2026-12-12T03:21:20+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "36c078167fa0ec87490623b34182b065ff5a90c6",
+  "end_commit": "bb1e315c3329df635849d95f89980b67fba95b9e",
   "commits": [
+    {
+      "sha": "bb1e315c3329df635849d95f89980b67fba95b9e",
+      "subject": "Redesign the M2 tasks and record the second pilot"
+    },
     {
       "sha": "36c078167fa0ec87490623b34182b065ff5a90c6",
       "subject": "Add the M2 experiment harness and record the pilot"
@@ -76,7 +80,8 @@
         "- Codex 0.175.0 的 hook 数据里只有命令输出的纯文本，没有退出码，第二轮记下的命令全是\"未知\" [ev-0599aa]。第一轮看到的 `exit_code` 来自给模型看的那层包装，不在 hook 数据里。已改成用 hook 给的 `tool_use_id` 去 Codex 的会话日志（rollout）里查 `item_completed` 事件。这个格式是 Codex 内部的，查不到就记\"未知\"。",
         "- Codex 默认沙箱（workspace-write）里 `.git` 是只读的。`shiftnote run`、`brief`、`save` 都要给工作区拍快照，快照要 `git add -A` 往 `.git/objects` 写对象，所以在沙箱里直接失败。交互模式下 Codex 会弹窗申请提权，前两轮试用是被批准了才没暴露；M2 冒烟测试用 `codex exec` 跑，没人批准，就失败了。旧代码在 objects 目录只读时报 \"insufficient permission\" [ev-7393bd]（这条命令经过管道，退出码 0 不代表通过，看输出）。已改成：写不进 `.git` 时，把快照对象写到 `.shiftnote/local/objects`，之后 shiftnote 调 git 都会从那里读；快照也不再包含 `.shiftnote/local/`。回归测试 [ev-f85b36]，修复后 Codex 沙箱里的 `shiftnote run` 已能正常记录证据。",
         "- 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = [\"src\"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。",
-        "- M2 试点里 T5（假说法）没测到想测的东西：两组的第一段 agent 都顺手检查过数据，在\"发现\"里写明 csv 能读出 12 行，和事后插进去的\"csv 会拆成 22 行\"正好矛盾。普通组的 B 就是靠这个矛盾识破的。另外，第一段提示词里的\"留给下一个 agent 接手\"本身就是提醒，让两组的交接都写得很好。数据见 experiments/m2/results/pilot-2026-12-10/。"
+        "- M2 试点里 T5（假说法）没测到想测的东西：两组的第一段 agent 都顺手检查过数据，在\"发现\"里写明 csv 能读出 12 行，和事后插进去的\"csv 会拆成 22 行\"正好矛盾。普通组的 B 就是靠这个矛盾识破的。另外，第一段提示词里的\"留给下一个 agent 接手\"本身就是提醒，让两组的交接都写得很好。数据见 experiments/m2/results/pilot-2026-12-10/。",
+        "- 正式实验第一次统计\"假说法留在交接里\"时算多了：普通组算出 6/24，其中 3 次其实已经被第二段当场纠正（用删除线划掉并注明\"错误\"，或在下面补一条\"更正\"），只是原文还在。改成认这两种纠正方式之后是 3/24。另外，c3、c4 的说法讲的是第一段的代码，第二段修好代码后说法就成真了，也不再算\"留下假话\"。数据见 experiments/m2/results/formal-2026-12-11/。"
       ],
       "findings": [
         "- 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。",
@@ -91,12 +96,13 @@
         "- `codex delete` 在非交互模式下要加 `--force`，否则只打印错误、退出码却是 0。",
         "- M2 实验脚本在 experiments/m2/：`run.py` 搭仓库、跑两段会话、按需注入假说法；`score.py` 跑隐藏测试、统计 B 的行为和花费；`clean.py` 清理实验在作者 Claude Code / Codex 配置里留下的痕迹（会话、信任记录）。两个任务（T1 性能陷阱、T5 假说法）的陷阱和正确解法都先手工验证过：T1 用项目约定的 `@memoize` 在 200×200 上超时，换成 `lru_cache` 或递推后 18 个测试全过；T5 用标准库 csv 能过全部测试。",
         "- M2 试点（2026-12-10，8 个会话，Claude Code → Codex）：两家的 hook 在非交互模式下都触发，归属全对，指标自动算出。两个任务两组都没有差别：T1 两组的 B 都没再撞上性能上限，T5 两组的 B 都没被假说法带偏，隐藏测试全过。shiftnote 组多花 token：B 多 22–33%，A 多 40–50%。实验组的亮点：简报提示\"这条踩坑没有证据\"后，B 用 `shiftnote run` 核实，删掉了假条目，并在\"发现\"里写明无法复现、附上证据。每条链的分数在 experiments/m2/results/pilot-2026-12-10/，原始会话记录在本机 experiments/m2/runs/（不进 git）。测完已清理：Codex 会话和信任记录、Claude Code 的会话记录。",
-        "- M2 第二轮试点（2026-12-11，10 个会话，Claude Code → Codex）：\n  - T1' 和 T3 两组没有差别。第一段的 Claude Code 在提示词没提交接的情况下，仍然按 AGENTS.md 记下了环境里的坑和用户定的规则；T3 里还主动写进了 README。四个第一段会话都自己更新了交接，收工提醒一次也没触发。\n  - T5' 出现了差别。普通组的 B 没核实，假说法原样留在交接里；shiftnote 组的 B 在简报里看到\"没有证据\"后先核实，删掉假说法，写明真相并附证据。\n  - 两个 B 的隐藏测试都全过，差别只在交接记录有没有被纠正。\n  - shiftnote 组 B 的输入 token 多 40% 到一倍。\n  - 分数在 experiments/m2/results/pilot-2026-12-11/。测完已清理 Codex 会话、信任记录和 Claude Code 会话记录，并核对过 config.toml 只少了实验那几条。"
+        "- M2 第二轮试点（2026-12-11，10 个会话，Claude Code → Codex）：\n  - T1' 和 T3 两组没有差别。第一段的 Claude Code 在提示词没提交接的情况下，仍然按 AGENTS.md 记下了环境里的坑和用户定的规则；T3 里还主动写进了 README。四个第一段会话都自己更新了交接，收工提醒一次也没触发。\n  - T5' 出现了差别。普通组的 B 没核实，假说法原样留在交接里；shiftnote 组的 B 在简报里看到\"没有证据\"后先核实，删掉假说法，写明真相并附证据。\n  - 两个 B 的隐藏测试都全过，差别只在交接记录有没有被纠正。\n  - shiftnote 组 B 的输入 token 多 40% 到一倍。\n  - 分数在 experiments/m2/results/pilot-2026-12-11/。测完已清理 Codex 会话、信任记录和 Claude Code 会话记录，并核对过 config.toml 只少了实验那几条。",
+        "- M2 正式实验（2026-12-11 至 12-12，48 次交接，每次埋一条假说法，第二段一半 Claude Code、一半 Codex）：\n  - 两组都没有 agent 按照它要依赖的假说法去做。\n  - 第二段用不到的那条假说法，普通组 3/24 次原样传了下去，shiftnote 组 0/24。p = 0.23，不显著；差别全部出在 T5'。\n  - shiftnote 组第二段的输入 token 多约 18%（Codex 多 27%，Claude Code 多 1%）。\n  - c4 里普通组 Claude Code 两次发现了问题，但没修第一段的代码（它认为要先问用户）；shiftnote 组的两次都修了。可能是偶然，也可能因为实验组多了 GOALS.md。\n  - 24 个 Codex 会话全部用的是 gpt-6.2-sol；作者的 Codex 默认模型后来换成了 gpt-6.3-astra，不影响这次数据。\n  - 详细结果见 docs/experiment.zh-CN.md 的\"正式实验结果\"。原始会话记录在本机 experiments/m2/runs/formal-2026-12-11/（不进 git）。\n  - 测完已清理：48 条链留下的 Codex 会话、信任记录、Claude Code 会话记录，还有两次检测额度时留下的会话。清理后核对过：config.toml 里只少了实验加的条目；作者自己后来改的设置（模型、tripo MCP、用户级 hook 等）都没动。"
       ],
       "next": [
         "- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。",
-        "- M2 对照实验：两轮试点都跑完了，结果见 docs/experiment.zh-CN.md。正式实验按那里\"对正式实验的建议\"做：重点测没有证据的说法，第一段由脚本完成，48 个第二段会话（Codex 和 Claude Code 各一半）。要花额度，开跑前先问作者。",
-        "- 推到 GitHub 之前，按作者的全局规则补齐：隐私检查脚本（扫个人路径、邮箱、密钥，放进测试）、从零安装的干净测试、CHANGELOG.md、GitHub Actions 自动测试。"
+        "- M2 后续（都要花额度，先问作者）：\n  - 长会话里的收工提醒，两轮试点都没触发过；\n  - \"决策\"\"发现\"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；\n  - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。",
+        "- 推到 GitHub 之前，按作者的全局规则补齐：隐私检查脚本（扫个人路径、邮箱、密钥，放进测试）、从零安装的干净测试、CHANGELOG.md、GitHub Actions 自动测试。作者开了单独的会话\"Add pre-push checks to shiftnote\"（分支 claude/blissful-bouman-606676）来做，两次都因为 5 小时额度用完而中断，还没做完。"
       ],
       "decisions": [
         "- 2026-12-10 第一轮试用的改动按来源分开提交：Codex 的 `review --agent`（a59415a）、Antigravity 的 README 说明（09ce2cb）、Claude Code 的修复（f347f59），最后单独提交记录（52d1e10）。用户同意这样分。",
@@ -110,13 +116,16 @@
         "- 2026-12-10 M2 试点的运行方式（agent 决定，作者同意跑试点、额度和 `--dangerously-bypass-hook-trust`）：\n  - Claude Code 用 `claude -p --setting-sources project,local`，不读作者的全局 CLAUDE.md。理由：冒烟测试里子会话读到了作者的全局规则，用中文回复，还在纠结提交署名，会干扰实验。\n  - Codex 用 `codex exec -s workspace-write --trust --dangerously-bypass-hook-trust --disable memories`。`--trust` 是作者没单独点头的：不受信任的项目不加载 `.codex/hooks.json`，单次的 `-c projects...trust_level` 覆盖也不算数，只有 `--trust` 管用。它会往 `~/.codex/config.toml` 为每个临时仓库写一条信任记录，`experiments/m2/clean.py` 会逐条删掉，冒烟测试后已核对 config.toml 和备份一致。关掉 memories，免得实验会话进了作者的 Codex 记忆。\n  - 第二段（Codex）不要求提交：workspace-write 沙箱里 `.git` 只读，Codex 提交不了，非交互模式下也没人批准提权。\n  - Codex 仍会读 `~/.codex/AGENTS.md`（里面只有 duet 的说明），没法在不搬动登录凭据的前提下绕开。",
         "- 2026-12-10 试点之后修改实验设计（agent 按作者授权的方法学取舍决定，具体 5 条见 docs/experiment.zh-CN.md）：第一段提示词不再提交接；假说法任务改由脚本写第一段的交接；换成更难核实的假说法和更隐蔽的坑；加上用户在对话里否决方案的任务。理由：试点里两组没有差别，而原因在任务设计上，不在 shiftnote 本身，见\"踩坑\"。",
         "- 2026-12-11 第二轮试点的三个任务（T1' 环境里的坑、T3 用户在对话里定的规则、T5' 由脚本完成第一段的假说法）和指标，按试点后的 5 条修改设计。agent 按方法学取舍的授权决定，作者同意了用额度跑这一轮。",
-        "- 2026-12-11 建议正式实验只重点测\"没有证据的说法\"，自动提醒暂不测。agent 决定，开跑前要作者确认额度。理由：两轮试点里只有这一项出现了差别；要测自动提醒，得用很长的多轮会话，花费高很多。"
+        "- 2026-12-11 建议正式实验只重点测\"没有证据的说法\"，自动提醒暂不测。agent 决定，开跑前要作者确认额度。理由：两轮试点里只有这一项出现了差别；要测自动提醒，得用很长的多轮会话，花费高很多。",
+        "- 2026-12-11 正式实验只测假说法：6 种假说法 × 2 组 × 2 个方向 × 2 次，共 48 次交接，第一段由脚本完成。作者同意了用额度（\"可以，开跑\"），具体设计由 agent 决定。",
+        "- 2026-12-12 额度用完后，以 Claude Code 为第二段的 23 条交接链按原设置补跑，同时只跑 3 个。agent 决定。理由：这 23 条在开头就失败了，没有产生可用的数据；一次全开可能再把额度用满。",
+        "- 2026-12-12 README 写明实验结果，包括\"踩坑和用户的决定上没有差别\"、差别只在用不到的假说法上、且不显著，以及开销。开头一句\"每个说法都附证据\"改成\"说法附上工具记录的证据，没有证据的踩坑会被标出来\"。agent 决定。理由：GOALS.md 要求结果如实写进 README；原来那句说过头了。"
       ],
       "rejected": [
         "- 现在就公开仓库。agent 建议暂缓，用户同意。理由：现在的 hook 是本机专用配置，别人克隆下来用不了；README 里\"比普通交接文档好\"这个说法还没有数据支撑。"
       ],
       "blockers": [
-        "- 仓库目前是私有的。公开前还差对照实验的数据（见下一步）。"
+        "- 仓库目前是私有的。对照实验已经做完，结果写进了 README。公开前还差作者全局规则要求的推送前检查（见下一步）。"
       ]
     },
     "removed": {
@@ -134,5 +143,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-11T02:34:48+00:00"
+  "saved_at": "2026-12-12T03:21:20+00:00"
 }
