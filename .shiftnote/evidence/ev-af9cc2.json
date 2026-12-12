@@ -1,0 +1,16 @@
+{
+  "id": "ev-af9cc2",
+  "command": ".venv/bin/python -m pytest -q",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 44%]\n........................................................................ [ 88%]\n...................                                                      [100%]\n163 passed in 25.94s",
+  "recorded_at": "2026-12-11T02:51:03+00:00",
+  "commit": "ea2fa7a710db9471fa56ddae64e24627193779c0",
+  "tree": "46a2bbf2c77a7ec0388b1d46b6bed86a3dbc098c",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 26.1,
+  "cwd": ".",
+  "dirty": false
+}

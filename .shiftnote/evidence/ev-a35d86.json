@@ -1,0 +1,16 @@
+{
+  "id": "ev-a35d86",
+  "command": "sh scripts/clean_install_check.sh",
+  "exit_code": 1,
+  "output_tail": "\n== export fbe3977 to /var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T//shiftnote-clean.9DIAfp\n\n== fresh venv with Python 3.12.2\n\n== tests, importing the installed package\n........................................................................ [ 44%]\n........................................................................ [ 88%]\n...................                                                      [100%]\n163 passed in 27.49s\nFAIL: shiftnote was imported from /var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.9DIAfp/.venv/lib/python3.12/site-packages/shiftnote/__init__.py, not from the new venv",
+  "recorded_at": "2026-12-11T02:48:14+00:00",
+  "commit": "fbe3977b8904e1cb82452f166e22dadb836ef1d8",
+  "tree": "e0ac4ec25ec67934cd4153a591dec02f5a31fda3",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 36.94,
+  "cwd": ".",
+  "dirty": false
+}

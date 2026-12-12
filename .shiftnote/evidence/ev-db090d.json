@@ -1,0 +1,16 @@
+{
+  "id": "ev-db090d",
+  "command": "sh scripts/clean_install_check.sh",
+  "exit_code": 0,
+  "output_tail": "\n== export ea2fa7a to /var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.GFjV7b\n\n== fresh venv with Python 3.12.2\n\n== tests, importing the installed package\n........................................................................ [ 44%]\n........................................................................ [ 88%]\n...................                                                      [100%]\n163 passed in 27.02s\ninstalled package: /private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/shiftnote-clean.GFjV7b/.venv/lib/python3.12/site-packages/shiftnote/__init__.py\n\n== shiftnote --version\nshiftnote 0.2.0\n\n== shiftnote doctor\nshiftnote doctor\n\n[ok  ] shiftnote found in .venv/bin/shiftnote (shared hooks fall back to it)\n[ok  ] config: 2 check(s): tests, lint\n[ok  ] AGENTS.md has the handoff protocol\n[ok  ] claude-code: hooks in .claude/settings.json, shared\n[WARN] claude-code: hooks installed but never fired here\n       fix: start a new Claude Code session in this folder (and trust the folder if asked)\n[ok  ] codex: hooks in .codex/hooks.json, shared\n[WARN] codex: hooks installed but never fired here\n       fix: in Codex, run /hooks and trust the shiftnote hooks, then start a new session\n[ok  ] antigravity: hooks in .agents/hooks.json, shared\n[WARN] antigravity: hooks installed but never fired here\n       fix: start a new Antigravity session here; /hooks lists what it loaded\n\n0 problem(s), 3 warning(s).\n\nclean install check: PASS (commit ea2fa7a, Python 3.12.2)",
+  "recorded_at": "2026-12-11T02:51:43+00:00",
+  "commit": "ea2fa7a710db9471fa56ddae64e24627193779c0",
+  "tree": "2d7de4d6d17fd55163688307ec87774d3f63a281",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 34.11,
+  "cwd": ".",
+  "dirty": false
+}

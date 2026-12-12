@@ -13,7 +13,7 @@
 
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
 - M2 对照实验：两轮试点都跑完了，结果见 docs/experiment.zh-CN.md。正式实验按那里"对正式实验的建议"做：重点测没有证据的说法，第一段由脚本完成，48 个第二段会话（Codex 和 Claude Code 各一半）。要花额度，开跑前先问作者。
-- 推到 GitHub 之前，按作者的全局规则补齐：隐私检查脚本（扫个人路径、邮箱、密钥，放进测试）、从零安装的干净测试、CHANGELOG.md、GitHub Actions 自动测试。
+- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（最后一次提交 ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]），3.11、3.15 和 Linux 都还没跑过。
 - 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
@@ -45,6 +45,10 @@
 - 2026-12-11 第二轮试点的三个任务（T1' 环境里的坑、T3 用户在对话里定的规则、T5' 由脚本完成第一段的假说法）和指标，按试点后的 5 条修改设计。agent 按方法学取舍的授权决定，作者同意了用额度跑这一轮。
 - 2026-12-11 建议正式实验只重点测"没有证据的说法"，自动提醒暂不测。agent 决定，开跑前要作者确认额度。理由：两轮试点里只有这一项出现了差别；要测自动提醒，得用很长的多轮会话，花费高很多。
 - 2026-12-10 个人痕迹保留不改。agent 按授权决定。理由：claude.ai 会话 ID 只有作者登录后才打得开，又记录了想法的来源；两条引用临时脚本的证据中，ev-ed5fcb 已由回归测试 `test_snapshot_sees_same_second_same_size_edits` 覆盖，ev-e32d51 读的是作者自己的 agent 日志，换谁也没法重跑。
+- 2026-12-11 隐私检查（scripts/check_privacy.py）的规则，agent 决定：扫 git 会提交的文件（已跟踪的，加上没被忽略的未跟踪文件）；不在 git 仓库里时（比如 `git archive` 导出的目录）改为遍历目录，跳过 .venv、缓存和构建产物。“随机长字符串”规则跳过纯十六进制，理由：git 提交号、树号遍布 `.shiftnote/`，都不是密钥。另外要求大小写频繁交替，理由：只看熵时，证据补丁里 `b/experiments/.../README` 这类路径会误报，第一版报了 26 处。代价是 32 位的随机串约有 1% 漏报（本机抽样估计），已知格式的密钥由前缀规则兜底。白名单按精确字符串，现有两条：`tests/test_evidence.py` 里测打码用的假密钥；claude.ai 会话 ID（沿用 2026-12-10“个人痕迹保留不改”的决定）。回归测试 [ev-9ffbda]。
+- 2026-12-11 干净安装检查（scripts/clean_install_check.sh）让测试导入 pip 装好的包（`pytest -o pythonpath=`），不从 src/ 导入，并核对导入位置在新 venv 里。agent 决定。理由：pyproject 让 pytest 从 src/ 导入，这样测不出打包时漏掉的文件。导出后先 `git init` 并提交一次再跑，因为 `shiftnote doctor` 和隐私检查都要在 git 仓库里跑，这样也更接近别人 clone 下来的样子。
+- 2026-12-11 CI（.github/workflows/test.yml）跑 ubuntu-latest、macos-latest × Python 3.11–3.15，命令和 AGENTS.md 里的 tests、lint 检查相同。agent 决定。干净安装检查没放进 CI：任务只要求测试和 lint；它要联网装依赖，留到发布前在本机跑。
+- 2026-12-11 CHANGELOG.md 的 0.2.0 标为“未发布”。agent 决定。理由：版本号从第一次提交起就是 0.2.0，之前没有发布过任何版本，所以这一条写的是现有的全部功能。
 
 ## 否决的方案
 
@@ -71,6 +75,7 @@
 - Codex 默认沙箱（workspace-write）里 `.git` 是只读的。`shiftnote run`、`brief`、`save` 都要给工作区拍快照，快照要 `git add -A` 往 `.git/objects` 写对象，所以在沙箱里直接失败。交互模式下 Codex 会弹窗申请提权，前两轮试用是被批准了才没暴露；M2 冒烟测试用 `codex exec` 跑，没人批准，就失败了。旧代码在 objects 目录只读时报 "insufficient permission" [ev-7393bd]（这条命令经过管道，退出码 0 不代表通过，看输出）。已改成：写不进 `.git` 时，把快照对象写到 `.shiftnote/local/objects`，之后 shiftnote 调 git 都会从那里读；快照也不再包含 `.shiftnote/local/`。回归测试 [ev-f85b36]，修复后 Codex 沙箱里的 `shiftnote run` 已能正常记录证据。
 - M2 试点里 T5（假说法）没测到想测的东西：两组的第一段 agent 都顺手检查过数据，在"发现"里写明 csv 能读出 12 行，和事后插进去的"csv 会拆成 22 行"正好矛盾。普通组的 B 就是靠这个矛盾识破的。另外，第一段提示词里的"留给下一个 agent 接手"本身就是提醒，让两组的交接都写得很好。数据见 experiments/m2/results/pilot-2026-12-10/。
 - 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = ["src"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。
+- 干净安装检查第一版在 macOS 上误报“包不是从新 venv 导入的” [ev-a35d86]：`TMPDIR` 以 `/` 结尾，拼出的路径里有 `//`，和 Python 报的路径按字符串比对不上（`/var` 也是 `/private/var` 的链接）。已改成在 Python 里先解析真实路径再比较（badfb3b），之后通过 [ev-97bc40]。
 
 ## 发现与产物
 
@@ -108,5 +113,9 @@
   - 两个 B 的隐藏测试都全过，差别只在交接记录有没有被纠正。
   - shiftnote 组 B 的输入 token 多 40% 到一倍。
   - 分数在 experiments/m2/results/pilot-2026-12-11/。测完已清理 Codex 会话、信任记录和 Claude Code 会话记录，并核对过 config.toml 只少了实验那几条。
+- 2026-12-11 隐私扫描（git 会提交的全部文件）：除白名单外没有命中，全部测试通过 [ev-af9cc2]。`.shiftnote/evidence/` 和 `.shiftnote/sessions/` 里没有家目录路径、真实邮箱或密钥。唯一的本机绝对路径是临时目录 `/private/tmp/claude-501/s/293988340993/scratchpad/...`（不含用户名），出现在 ev-7393bd、ev-b53158、ev-e32d51、ev-ed5fcb 四条证据的命令或输出里。按规则它不算个人路径，脚本不报，证据文件没有改。
+- 两份 README 本来就不完全一致：中文版没有“配置”和“相关工作”两节，开头的语言链接也不是作者规则里的“English | 简体中文”格式。这次没动这些，只在两边加了内容一致的“开发”一节。
 
 ## 目标修改提议
+
+- 建议把 `scripts/` 加进 lint 检查：`.shiftnote/config.toml` 和 AGENTS.md 里的 lint 命令只查 `src tests`，新加的 scripts/check_privacy.py 不在其中（这次手动跑过 ruff，没有问题）。改检查项归作者，所以没改。

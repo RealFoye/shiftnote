@@ -1,0 +1,16 @@
+{
+  "id": "ev-082732",
+  "command": "sh -c '.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests'",
+  "exit_code": 0,
+  "output_tail": "All checks passed!\n27 files already formatted",
+  "recorded_at": "2026-12-11T02:51:03+00:00",
+  "commit": "ea2fa7a710db9471fa56ddae64e24627193779c0",
+  "tree": "0e5bea9a1e43ad34f6cb1d4c61c16668b45d2bf3",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261211-024043-claude-code-c6351b39",
+  "source": "shiftnote run",
+  "duration": 0.05,
+  "cwd": ".",
+  "dirty": false
+}
