@@ -1,0 +1,51 @@
+diff --git a/src/shiftnote/hooks.py b/src/shiftnote/hooks.py
+index 7a10907..59fa9c4 100644
+--- a/src/shiftnote/hooks.py
++++ b/src/shiftnote/hooks.py
+@@ -108,7 +108,8 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
+         return None
+ 
+     state = capture(root)
+-    cur["turns_since_handoff"] = 0 if changed_handoff else cur.get("turns_since_handoff", 0) + 1
++    touched = changed_handoff or cur.pop("handoff_changed_this_turn", False)
++    cur["turns_since_handoff"] = 0 if touched else cur.get("turns_since_handoff", 0) + 1
+ 
+     why, optional = None, False
+     if cfg.require_update != "never":
+diff --git a/src/shiftnote/session.py b/src/shiftnote/session.py
+index 16236e6..5dc3ede 100644
+--- a/src/shiftnote/session.py
++++ b/src/shiftnote/session.py
+@@ -204,6 +204,8 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
+             st["commits"] = new + st.get("commits", [])
+     write_json(root / SEEN, {"handoff_sha256": digest, "entries": entries, "head": head})
+     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
++    if count:
++        st["handoff_changed_this_turn"] = True  # the Stop hook may come after another hook already saw it
+     return count
+ 
+ 
+diff --git a/tests/test_hooks.py b/tests/test_hooks.py
+index 0482ee3..fc9e53e 100644
+--- a/tests/test_hooks.py
++++ b/tests/test_hooks.py
+@@ -203,6 +203,19 @@ def test_turn_reminder_catches_talk_only_sessions(repo):
+     assert all_states(repo)[0]["turns_since_handoff"] == 0
+ 
+ 
++def test_handoff_edits_seen_mid_turn_reset_the_turn_reminder(repo):
++    """Regression: PostToolUse saw the handoff edit first, so Stop found nothing new and kept counting turns."""
++    set_config(repo, handoff="remind_after_turns = 2")
++    save(repo, load_config(repo))
++    claude(repo, "session-start")
++    for i in range(3):
++        append_handoff(repo, f"decision {i}")
++        done = {"file_path": str(repo / "HANDOFF.md")}
++        claude(repo, "post-tool-use", tool_name="Edit", tool_input=done, tool_response={})
++        assert claude(repo, "stop") is None, f"reminded in turn {i + 1} although HANDOFF.md was updated"
++    assert all_states(repo)[0]["turns_since_handoff"] == 0
++
++
+ def test_first_stop_uses_the_session_start(repo):
+     claude(repo, "session-start")
+     write(repo, "src.txt", "v2\n")
