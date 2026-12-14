@@ -315,7 +315,8 @@ def scripted_session_a(
     evidence = {}
     if sn:
         states = repo / ".shiftnote" / "local" / "sessions"
-        key = next(json.loads(f.read_text())["key"] for f in states.glob("*.json") if sid[:8] in f.name)
+        found = (json.loads(f.read_text()) for f in states.glob("*.json"))
+        key = next(st["key"] for st in found if st.get("session_id") == sid)
         for name, cmd in spec["evidence"].items():
             proc = subprocess.run(
                 [str(SHIFTNOTE), "run", cmd], cwd=repo, env={**env, "SHIFTNOTE_SESSION": key},
