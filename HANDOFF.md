@@ -58,6 +58,7 @@
 - 2026-12-11 CHANGELOG.md 的 0.2.0 标为“未发布”。agent 决定。理由：版本号从第一次提交起就是 0.2.0，之前没有发布过任何版本，所以这一条写的是现有的全部功能。
 - 2026-12-12 用 merge 而不是 rebase 把本地 main（1bc289a…03b735d）合进 claude/blissful-bouman-606676（97ab372）。agent 决定，开源项目会话转达作者“接着做”时说 rebase 或 merge 都行。理由：`.shiftnote/sessions/` 按提交号记归属，rebase 会改掉这条分支上已记录的提交号。冲突只在 HANDOFF.md 和 `.shiftnote/status.json`：HANDOFF 两边的条目都保留，main 那条“推到 GitHub 之前补齐四项检查”换成了“推送后看 CI”；status.json 由合并后的 `shiftnote save` 重新生成。
 - 2026-12-12 隐私检查放行 example.de、example.es、example.dk、example.mx 四个邮箱域名。agent 决定。理由：合并 main 后扫描报了 9 处 [ev-be9708]，全是 experiments/m2/tasks/c6-encoding 里虚构联系人的邮箱（和那次扫描自己的输出）；这几个域名不在保留域名里，但实验已经用这些文件跑完，改夹具会让提交的任务和实际测的不一致。放行后通过 [ev-902308]。
+- 2026-12-14 推送前先审了外部 agent 的提交 d97b29c，审完后接受，和 README 的平台说明一起推送。作者的要求是"补进并推送"，并在贴来的记录开头说"只看咱这个项目，看看改了什么，改的怎么样"。审查结论见"发现与产物"。
 
 ## 否决的方案
 
@@ -88,6 +89,7 @@
 - 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = ["src"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。
 - 干净安装检查第一版在 macOS 上误报“包不是从新 venv 导入的” [ev-a35d86]：`TMPDIR` 以 `/` 结尾，拼出的路径里有 `//`，和 Python 报的路径按字符串比对不上（`/var` 也是 `/private/var` 的链接）。已改成在 Python 里先解析真实路径再比较（badfb3b），之后通过 [ev-97bc40]。
 - 把另一条分支合并进来后，`shiftnote save` 把那条分支的提交和 HANDOFF 条目也记到了做合并的会话名下，同一批东西被两个会话重复认领 [ev-444b26]。本会话（20261211-024043-claude-code-c6351b39）合并 main（97ab372）后，名下多了 main 的 4 个提交（1bc289a、f818cf5、60527b8、03b735d），还有实验会话写的条目：正式实验的 3 条决策、2 条踩坑、1 条发现、“M2 后续”，以及被它删掉的两条旧条目。这些都不是本会话做的，实际作者是 20261210-051413-claude-code-2fbace7c 等会话。原因：`session._commits` 取的是会话起点到 HEAD 的全部提交（`start..head`），交接条目又是拿会话开始时的 HANDOFF 和现在比，合并进来的内容都会被当成本会话做的。换成 rebase 也一样。`.shiftnote/` 不归 agent 改，所以错的记录没有手改；看 `shiftnote review` 时要知道这一点。
+- 归属又记错了一次，和 9dee258 里记下的是同一个问题。这次是快进合并 `claude/blissful-bouman-606676`，以及外部 agent 直接在本地提交 d97b29c 之后，本会话（20261210-051413-claude-code-2fbace7c）的 hook 观察到新提交，就把它们都记到了本会话名下。实际作者如下：9748224 到 9dee258 是"Add pre-push checks to shiftnote"会话（claude-code，会话 c6351b39）做的；d97b29c 是作者在 Dot 上用 GPT‑6.3 Astra（Persistent）子代理做的，按作者贴来的记录，它不经过 shiftnote 的 hook。`.shiftnote/` 不归 agent 改，所以错的记录没有手改，看 `shiftnote review` 时以这条为准。修复已经有任务卡片（Fix shiftnote crediting merged-in work to merger）。
 
 ## 发现与产物
 
@@ -136,6 +138,13 @@
 - 2026-12-11 隐私扫描（git 会提交的全部文件）：除白名单外没有命中，全部测试通过 [ev-af9cc2]。`.shiftnote/evidence/` 和 `.shiftnote/sessions/` 里没有家目录路径、真实邮箱或密钥。唯一的本机绝对路径是临时目录 `/private/tmp/claude-501/s/293988340993/scratchpad/...`（不含用户名），出现在 ev-7393bd、ev-b53158、ev-e32d51、ev-ed5fcb 四条证据的命令或输出里。按规则它不算个人路径，脚本不报，证据文件没有改。
 - 两份 README 本来就不完全一致：中文版没有“配置”和“相关工作”两节，开头的语言链接也不是作者规则里的“English | 简体中文”格式。这次没动这些，只在两边加了内容一致的“开发”一节。
 - 2026-12-12 合并 main 后的隐私扫描：experiments/m2/ 里已提交的 results/ 和 tasks/ 没有家目录路径，也没有 `/private`、`/var/folders` 这类本机路径；`experiments/m2/runs/`（原始会话记录）被 experiments/m2/.gitignore 忽略，扫描不会碰到。唯一的命中是上面那些虚构邮箱。
+- 外部 agent 提交 d97b29c 的审查（2026-12-14，17 个文件，自带复核日志 docs/shiftnote-review-2026-12-14.md）。合入后全量 188 个测试、lint、隐私检查都通过。
+  - 它修好了 60527b8 里的一个漏洞：Stop 自己先看到交接变化时，`or` 短路，"本轮已更新"的标记没被清掉，下一轮会被误算成也更新过。现在标记每次都会被清掉。
+  - rerun 改成比较两次运行前的代码，不再比较命令跑完后的工作区（以前命令自己生成的文件会被算成代码变了）；按记录的工作目录重跑；命令缺失或被打码时拒绝执行，错误会显示成一行 `shiftnote: ...`。
+  - 安装和迁移 hook 时只删 shiftnote 自己的 handler，同组里别的工具的命令会保留。核对过历史上写出过的三种命令写法都能认出来：`解释器 -m shiftnote hook`、`shiftnote hook`、`sh -c '...exec shiftnote hook'`。
+  - 会话 key 的末段从会话 ID 的前 8 位改成会话 ID 的哈希摘要，避免同一秒启动、前缀相同的 Codex 会话（UUIDv7）撞名。这让 experiments/m2/run.py 按文件名找会话状态的写法失效，已改成按状态里的 session_id 查找，两个方向空跑通过。
+  - 行为变化：简报现在把"一直失败"的检查也列进"需要注意"，以前只列结果变了的。
+- GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。
 
 ## 目标修改提议
 

@@ -220,7 +220,7 @@ Checks before pushing or releasing:
 - **Changelog.** Each version's changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
 
-Passed so far: macOS with Python 3.12, 3.13 and 3.14 (clean install check). Other platforms will be listed here once CI has passed on them.
+Passed so far: CI on Ubuntu and macOS with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS with Python 3.12, 3.13 and 3.14. Windows hasn't been tested.
 
 ## License
 

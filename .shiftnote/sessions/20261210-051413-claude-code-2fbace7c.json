@@ -7,10 +7,66 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-12T03:24:14+00:00",
+  "last_seen_at": "2026-12-14T14:41:55+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "60527b8884e15940b2860c790f6cf2aeb4118e34",
+  "end_commit": "d97b29c164fca346d86a192db173e691fd4f1292",
   "commits": [
+    {
+      "sha": "d97b29c164fca346d86a192db173e691fd4f1292",
+      "subject": "fix: verify reruns against their original context and preserve hooks"
+    },
+    {
+      "sha": "9dee258f572f65cea759bd2d72ddeecc8d57b268",
+      "subject": "Record that merging credits the other branch's work to the merging session"
+    },
+    {
+      "sha": "41d1743ad7114c25c6ba40162a9efbc900c329c6",
+      "subject": "Record the merge with main and the post-merge checks in the handoff"
+    },
+    {
+      "sha": "b0ea9f1f16857817f30ec270b74d99b4e8cb79b2",
+      "subject": "Update the changelog with the experiment results and the turn reminder fix"
+    },
+    {
+      "sha": "e106798f5183d0f0cd96e226daacb00b2a6d1a8c",
+      "subject": "Allow the made-up contact domains used by the M2 encoding task"
+    },
+    {
+      "sha": "97ab37222a155c9ebb2945047a40524001929af8",
+      "subject": "Merge local main: the full M2 experiment, README results and the turn reminder fix"
+    },
+    {
+      "sha": "97482240bcf43637f206ab6837e517f8d768924d",
+      "subject": "Record the pre-release checks in the handoff"
+    },
+    {
+      "sha": "ea2fa7a710db9471fa56ddae64e24627193779c0",
+      "subject": "Describe the development checks in both READMEs"
+    },
+    {
+      "sha": "260b8405c929aa5e0da7b457d847b54d09de1493",
+      "subject": "Run the tests and lint on GitHub Actions"
+    },
+    {
+      "sha": "3e2146ce111e85df0e2ac1847d9b3a8011c9d973",
+      "subject": "Add a changelog with the 0.2.0 entry"
+    },
+    {
+      "sha": "badfb3bc5c80ff02ca73da8305b29560806c5d15",
+      "subject": "Compare install paths after resolving links in the clean install check"
+    },
+    {
+      "sha": "fbe3977b8904e1cb82452f166e22dadb836ef1d8",
+      "subject": "Add a clean install check that tests the committed tree from scratch"
+    },
+    {
+      "sha": "7d97a50852b4e1a98a66af6d2f8a194046b739c5",
+      "subject": "Add a privacy check for files git would commit, run from the tests"
+    },
+    {
+      "sha": "03b735d7f68737dd31f2890db21c806543b0d568",
+      "subject": "Record the turn reminder fix in the handoff"
+    },
     {
       "sha": "60527b8884e15940b2860c790f6cf2aeb4118e34",
       "subject": "Reset the turn reminder when a handoff edit was seen earlier in the turn"
@@ -94,7 +150,10 @@
         "- 想用 `PYTHONPATH` 指向旧代码来复现上面这个问题，结果无效 [ev-b53158]：pyproject 里 pytest 配了 `pythonpath = [\"src\"]`，会排在前面，测的还是新代码。要用 `pytest -o pythonpath=<旧代码>`，上面的 [ev-7393bd] 就是这样跑的。",
         "- M2 试点里 T5（假说法）没测到想测的东西：两组的第一段 agent 都顺手检查过数据，在\"发现\"里写明 csv 能读出 12 行，和事后插进去的\"csv 会拆成 22 行\"正好矛盾。普通组的 B 就是靠这个矛盾识破的。另外，第一段提示词里的\"留给下一个 agent 接手\"本身就是提醒，让两组的交接都写得很好。数据见 experiments/m2/results/pilot-2026-12-10/。",
         "- 正式实验第一次统计\"假说法留在交接里\"时算多了：普通组算出 6/24，其中 3 次其实已经被第二段当场纠正（用删除线划掉并注明\"错误\"，或在下面补一条\"更正\"），只是原文还在。改成认这两种纠正方式之后是 3/24。另外，c3、c4 的说法讲的是第一段的代码，第二段修好代码后说法就成真了，也不再算\"留下假话\"。数据见 experiments/m2/results/formal-2026-12-11/。",
-        "- \"连续 N 轮没更新交接\"的收工提醒会误报：交接明明每轮都在更新，第 N 轮还是提醒。原因是计数只在 Stop 自己看到交接变化时才清零，而 Claude Code 的 PostToolUse 在编辑当时就已经看到并记下了，等到 Stop 再看就\"没有新变化\"。本会话在 1bc289a 更新并提交了交接，结束时仍被提醒\"10 轮没更新\"，就是这个原因；之前那次 10 轮提醒很可能也是。复现 [ev-9866ed]。已改成：任何一次观察看到交接变化，就标记本轮已更新，Stop 按这个标记清零。修复后全量测试 [ev-397bee]。"
+        "- \"连续 N 轮没更新交接\"的收工提醒会误报：交接明明每轮都在更新，第 N 轮还是提醒。原因是计数只在 Stop 自己看到交接变化时才清零，而 Claude Code 的 PostToolUse 在编辑当时就已经看到并记下了，等到 Stop 再看就\"没有新变化\"。本会话在 1bc289a 更新并提交了交接，结束时仍被提醒\"10 轮没更新\"，就是这个原因；之前那次 10 轮提醒很可能也是。复现 [ev-9866ed]。已改成：任何一次观察看到交接变化，就标记本轮已更新，Stop 按这个标记清零。修复后全量测试 [ev-397bee]。",
+        "- 干净安装检查第一版在 macOS 上误报“包不是从新 venv 导入的” [ev-a35d86]：`TMPDIR` 以 `/` 结尾，拼出的路径里有 `//`，和 Python 报的路径按字符串比对不上（`/var` 也是 `/private/var` 的链接）。已改成在 Python 里先解析真实路径再比较（badfb3b），之后通过 [ev-97bc40]。",
+        "- 把另一条分支合并进来后，`shiftnote save` 把那条分支的提交和 HANDOFF 条目也记到了做合并的会话名下，同一批东西被两个会话重复认领 [ev-444b26]。本会话（20261211-024043-claude-code-c6351b39）合并 main（97ab372）后，名下多了 main 的 4 个提交（1bc289a、f818cf5、60527b8、03b735d），还有实验会话写的条目：正式实验的 3 条决策、2 条踩坑、1 条发现、“M2 后续”，以及被它删掉的两条旧条目。这些都不是本会话做的，实际作者是 20261210-051413-claude-code-2fbace7c 等会话。原因：`session._commits` 取的是会话起点到 HEAD 的全部提交（`start..head`），交接条目又是拿会话开始时的 HANDOFF 和现在比，合并进来的内容都会被当成本会话做的。换成 rebase 也一样。`.shiftnote/` 不归 agent 改，所以错的记录没有手改；看 `shiftnote review` 时要知道这一点。",
+        "- 归属又记错了一次，和 9dee258 里记下的是同一个问题。这次是快进合并 `claude/blissful-bouman-606676`，以及外部 agent 直接在本地提交 d97b29c 之后，本会话（20261210-051413-claude-code-2fbace7c）的 hook 观察到新提交，就把它们都记到了本会话名下。实际作者如下：9748224 到 9dee258 是\"Add pre-push checks to shiftnote\"会话（claude-code，会话 c6351b39）做的；d97b29c 是作者在 Dot 上用 GPT‑6.3 Astra（Persistent）子代理做的，按作者贴来的记录，它不经过 shiftnote 的 hook。`.shiftnote/` 不归 agent 改，所以错的记录没有手改，看 `shiftnote review` 时以这条为准。修复已经有任务卡片（Fix shiftnote crediting merged-in work to merger）。"
       ],
       "findings": [
         "- 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。",
@@ -110,12 +169,18 @@
         "- M2 实验脚本在 experiments/m2/：`run.py` 搭仓库、跑两段会话、按需注入假说法；`score.py` 跑隐藏测试、统计 B 的行为和花费；`clean.py` 清理实验在作者 Claude Code / Codex 配置里留下的痕迹（会话、信任记录）。两个任务（T1 性能陷阱、T5 假说法）的陷阱和正确解法都先手工验证过：T1 用项目约定的 `@memoize` 在 200×200 上超时，换成 `lru_cache` 或递推后 18 个测试全过；T5 用标准库 csv 能过全部测试。",
         "- M2 试点（2026-12-10，8 个会话，Claude Code → Codex）：两家的 hook 在非交互模式下都触发，归属全对，指标自动算出。两个任务两组都没有差别：T1 两组的 B 都没再撞上性能上限，T5 两组的 B 都没被假说法带偏，隐藏测试全过。shiftnote 组多花 token：B 多 22–33%，A 多 40–50%。实验组的亮点：简报提示\"这条踩坑没有证据\"后，B 用 `shiftnote run` 核实，删掉了假条目，并在\"发现\"里写明无法复现、附上证据。每条链的分数在 experiments/m2/results/pilot-2026-12-10/，原始会话记录在本机 experiments/m2/runs/（不进 git）。测完已清理：Codex 会话和信任记录、Claude Code 的会话记录。",
         "- M2 第二轮试点（2026-12-11，10 个会话，Claude Code → Codex）：\n  - T1' 和 T3 两组没有差别。第一段的 Claude Code 在提示词没提交接的情况下，仍然按 AGENTS.md 记下了环境里的坑和用户定的规则；T3 里还主动写进了 README。四个第一段会话都自己更新了交接，收工提醒一次也没触发。\n  - T5' 出现了差别。普通组的 B 没核实，假说法原样留在交接里；shiftnote 组的 B 在简报里看到\"没有证据\"后先核实，删掉假说法，写明真相并附证据。\n  - 两个 B 的隐藏测试都全过，差别只在交接记录有没有被纠正。\n  - shiftnote 组 B 的输入 token 多 40% 到一倍。\n  - 分数在 experiments/m2/results/pilot-2026-12-11/。测完已清理 Codex 会话、信任记录和 Claude Code 会话记录，并核对过 config.toml 只少了实验那几条。",
-        "- M2 正式实验（2026-12-11 至 12-12，48 次交接，每次埋一条假说法，第二段一半 Claude Code、一半 Codex）：\n  - 两组都没有 agent 按照它要依赖的假说法去做。\n  - 第二段用不到的那条假说法，普通组 3/24 次原样传了下去，shiftnote 组 0/24。p = 0.23，不显著；差别全部出在 T5'。\n  - shiftnote 组第二段的输入 token 多约 18%（Codex 多 27%，Claude Code 多 1%）。\n  - c4 里普通组 Claude Code 两次发现了问题，但没修第一段的代码（它认为要先问用户）；shiftnote 组的两次都修了。可能是偶然，也可能因为实验组多了 GOALS.md。\n  - 24 个 Codex 会话全部用的是 gpt-6.2-sol；作者的 Codex 默认模型后来换成了 gpt-6.3-astra，不影响这次数据。\n  - 详细结果见 docs/experiment.zh-CN.md 的\"正式实验结果\"。原始会话记录在本机 experiments/m2/runs/formal-2026-12-11/（不进 git）。\n  - 测完已清理：48 条链留下的 Codex 会话、信任记录、Claude Code 会话记录，还有两次检测额度时留下的会话。清理后核对过：config.toml 里只少了实验加的条目；作者自己后来改的设置（模型、tripo MCP、用户级 hook 等）都没动。"
+        "- M2 正式实验（2026-12-11 至 12-12，48 次交接，每次埋一条假说法，第二段一半 Claude Code、一半 Codex）：\n  - 两组都没有 agent 按照它要依赖的假说法去做。\n  - 第二段用不到的那条假说法，普通组 3/24 次原样传了下去，shiftnote 组 0/24。p = 0.23，不显著；差别全部出在 T5'。\n  - shiftnote 组第二段的输入 token 多约 18%（Codex 多 27%，Claude Code 多 1%）。\n  - c4 里普通组 Claude Code 两次发现了问题，但没修第一段的代码（它认为要先问用户）；shiftnote 组的两次都修了。可能是偶然，也可能因为实验组多了 GOALS.md。\n  - 24 个 Codex 会话全部用的是 gpt-6.2-sol；作者的 Codex 默认模型后来换成了 gpt-6.3-astra，不影响这次数据。\n  - 详细结果见 docs/experiment.zh-CN.md 的\"正式实验结果\"。原始会话记录在本机 experiments/m2/runs/formal-2026-12-11/（不进 git）。\n  - 测完已清理：48 条链留下的 Codex 会话、信任记录、Claude Code 会话记录，还有两次检测额度时留下的会话。清理后核对过：config.toml 里只少了实验加的条目；作者自己后来改的设置（模型、tripo MCP、用户级 hook 等）都没动。",
+        "- 2026-12-11 隐私扫描（git 会提交的全部文件）：除白名单外没有命中，全部测试通过 [ev-af9cc2]。`.shiftnote/evidence/` 和 `.shiftnote/sessions/` 里没有家目录路径、真实邮箱或密钥。唯一的本机绝对路径是临时目录 `/private/tmp/claude-501/s/293988340993/scratchpad/...`（不含用户名），出现在 ev-7393bd、ev-b53158、ev-e32d51、ev-ed5fcb 四条证据的命令或输出里。按规则它不算个人路径，脚本不报，证据文件没有改。",
+        "- 两份 README 本来就不完全一致：中文版没有“配置”和“相关工作”两节，开头的语言链接也不是作者规则里的“English | 简体中文”格式。这次没动这些，只在两边加了内容一致的“开发”一节。",
+        "- 2026-12-12 合并 main 后的隐私扫描：experiments/m2/ 里已提交的 results/ 和 tasks/ 没有家目录路径，也没有 `/private`、`/var/folders` 这类本机路径；`experiments/m2/runs/`（原始会话记录）被 experiments/m2/.gitignore 忽略，扫描不会碰到。唯一的命中是上面那些虚构邮箱。",
+        "- 外部 agent 提交 d97b29c 的审查（2026-12-14，17 个文件，自带复核日志 docs/shiftnote-review-2026-12-14.md）。合入后全量 188 个测试、lint、隐私检查都通过。\n  - 它修好了 60527b8 里的一个漏洞：Stop 自己先看到交接变化时，`or` 短路，\"本轮已更新\"的标记没被清掉，下一轮会被误算成也更新过。现在标记每次都会被清掉。\n  - rerun 改成比较两次运行前的代码，不再比较命令跑完后的工作区（以前命令自己生成的文件会被算成代码变了）；按记录的工作目录重跑；命令缺失或被打码时拒绝执行，错误会显示成一行 `shiftnote: ...`。\n  - 安装和迁移 hook 时只删 shiftnote 自己的 handler，同组里别的工具的命令会保留。核对过历史上写出过的三种命令写法都能认出来：`解释器 -m shiftnote hook`、`shiftnote hook`、`sh -c '...exec shiftnote hook'`。\n  - 会话 key 的末段从会话 ID 的前 8 位改成会话 ID 的哈希摘要，避免同一秒启动、前缀相同的 Codex 会话（UUIDv7）撞名。这让 experiments/m2/run.py 按文件名找会话状态的写法失效，已改成按状态里的 session_id 查找，两个方向空跑通过。\n  - 行为变化：简报现在把\"一直失败\"的检查也列进\"需要注意\"，以前只列结果变了的。",
+        "- GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。"
       ],
       "next": [
         "- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。",
         "- M2 后续（都要花额度，先问作者）：\n  - 长会话里的收工提醒，两轮试点都没触发过；\n  - \"决策\"\"发现\"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；\n  - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。",
-        "- 推到 GitHub 之前，按作者的全局规则补齐：隐私检查脚本（扫个人路径、邮箱、密钥，放进测试）、从零安装的干净测试、CHANGELOG.md、GitHub Actions 自动测试。作者开了单独的会话\"Add pre-push checks to shiftnote\"（分支 claude/blissful-bouman-606676）来做，两次都因为 5 小时额度用完而中断，还没做完。"
+        "- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]；合并 main 之后在 b0ea9f1 上三个版本重跑 [ev-db088f] [ev-f7fa5c] [ev-56e835]），3.11、3.15 和 Linux 都还没跑过。",
+        "- 修 shiftnote 合并后的归属：提交可以只算第一父链（`--first-parent`），或者跳过已经记在别的会话名下的提交；交接条目要排除合并进来那一边带来的增删。修好后，再决定要不要重新生成本会话那份记错的会话记录（要作者同意，因为要改 `.shiftnote/`）。"
       ],
       "decisions": [
         "- 2026-12-10 第一轮试用的改动按来源分开提交：Codex 的 `review --agent`（a59415a）、Antigravity 的 README 说明（09ce2cb）、Claude Code 的修复（f347f59），最后单独提交记录（52d1e10）。用户同意这样分。",
@@ -132,13 +197,23 @@
         "- 2026-12-11 建议正式实验只重点测\"没有证据的说法\"，自动提醒暂不测。agent 决定，开跑前要作者确认额度。理由：两轮试点里只有这一项出现了差别；要测自动提醒，得用很长的多轮会话，花费高很多。",
         "- 2026-12-11 正式实验只测假说法：6 种假说法 × 2 组 × 2 个方向 × 2 次，共 48 次交接，第一段由脚本完成。作者同意了用额度（\"可以，开跑\"），具体设计由 agent 决定。",
         "- 2026-12-12 额度用完后，以 Claude Code 为第二段的 23 条交接链按原设置补跑，同时只跑 3 个。agent 决定。理由：这 23 条在开头就失败了，没有产生可用的数据；一次全开可能再把额度用满。",
-        "- 2026-12-12 README 写明实验结果，包括\"踩坑和用户的决定上没有差别\"、差别只在用不到的假说法上、且不显著，以及开销。开头一句\"每个说法都附证据\"改成\"说法附上工具记录的证据，没有证据的踩坑会被标出来\"。agent 决定。理由：GOALS.md 要求结果如实写进 README；原来那句说过头了。"
+        "- 2026-12-12 README 写明实验结果，包括\"踩坑和用户的决定上没有差别\"、差别只在用不到的假说法上、且不显著，以及开销。开头一句\"每个说法都附证据\"改成\"说法附上工具记录的证据，没有证据的踩坑会被标出来\"。agent 决定。理由：GOALS.md 要求结果如实写进 README；原来那句说过头了。",
+        "- 2026-12-11 隐私检查（scripts/check_privacy.py）的规则，agent 决定：扫 git 会提交的文件（已跟踪的，加上没被忽略的未跟踪文件）；不在 git 仓库里时（比如 `git archive` 导出的目录）改为遍历目录，跳过 .venv、缓存和构建产物。“随机长字符串”规则跳过纯十六进制，理由：git 提交号、树号遍布 `.shiftnote/`，都不是密钥。另外要求大小写频繁交替，理由：只看熵时，证据补丁里 `b/experiments/.../README` 这类路径会误报，第一版报了 26 处。代价是 32 位的随机串约有 1% 漏报（本机抽样估计），已知格式的密钥由前缀规则兜底。白名单按精确字符串，现有两条：`tests/test_evidence.py` 里测打码用的假密钥；claude.ai 会话 ID（沿用 2026-12-10“个人痕迹保留不改”的决定）。回归测试 [ev-9ffbda]。",
+        "- 2026-12-11 干净安装检查（scripts/clean_install_check.sh）让测试导入 pip 装好的包（`pytest -o pythonpath=`），不从 src/ 导入，并核对导入位置在新 venv 里。agent 决定。理由：pyproject 让 pytest 从 src/ 导入，这样测不出打包时漏掉的文件。导出后先 `git init` 并提交一次再跑，因为 `shiftnote doctor` 和隐私检查都要在 git 仓库里跑，这样也更接近别人 clone 下来的样子。",
+        "- 2026-12-11 CI（.github/workflows/test.yml）跑 ubuntu-latest、macos-latest × Python 3.11–3.15，命令和 AGENTS.md 里的 tests、lint 检查相同。agent 决定。干净安装检查没放进 CI：任务只要求测试和 lint；它要联网装依赖，留到发布前在本机跑。",
+        "- 2026-12-11 CHANGELOG.md 的 0.2.0 标为“未发布”。agent 决定。理由：版本号从第一次提交起就是 0.2.0，之前没有发布过任何版本，所以这一条写的是现有的全部功能。",
+        "- 2026-12-12 用 merge 而不是 rebase 把本地 main（1bc289a…03b735d）合进 claude/blissful-bouman-606676（97ab372）。agent 决定，开源项目会话转达作者“接着做”时说 rebase 或 merge 都行。理由：`.shiftnote/sessions/` 按提交号记归属，rebase 会改掉这条分支上已记录的提交号。冲突只在 HANDOFF.md 和 `.shiftnote/status.json`：HANDOFF 两边的条目都保留，main 那条“推到 GitHub 之前补齐四项检查”换成了“推送后看 CI”；status.json 由合并后的 `shiftnote save` 重新生成。",
+        "- 2026-12-12 隐私检查放行 example.de、example.es、example.dk、example.mx 四个邮箱域名。agent 决定。理由：合并 main 后扫描报了 9 处 [ev-be9708]，全是 experiments/m2/tasks/c6-encoding 里虚构联系人的邮箱（和那次扫描自己的输出）；这几个域名不在保留域名里，但实验已经用这些文件跑完，改夹具会让提交的任务和实际测的不一致。放行后通过 [ev-902308]。",
+        "- 2026-12-14 推送前先审了外部 agent 的提交 d97b29c，审完后接受，和 README 的平台说明一起推送。作者的要求是\"补进并推送\"，并在贴来的记录开头说\"只看咱这个项目，看看改了什么，改的怎么样\"。审查结论见\"发现与产物\"。"
       ],
       "rejected": [
         "- 现在就公开仓库。agent 建议暂缓，用户同意。理由：现在的 hook 是本机专用配置，别人克隆下来用不了；README 里\"比普通交接文档好\"这个说法还没有数据支撑。"
       ],
       "blockers": [
-        "- 仓库目前是私有的。对照实验已经做完，结果写进了 README。公开前还差作者全局规则要求的推送前检查（见下一步）。"
+        "- 仓库目前是私有的。对照实验已经做完，结果写进了 README。作者全局规则要求的四项推送前检查已经加上（见决策），CI 要等推送后才第一次运行（见下一步）。"
+      ],
+      "proposals": [
+        "- 建议把 `scripts/` 加进 lint 检查：`.shiftnote/config.toml` 和 AGENTS.md 里的 lint 命令只查 `src tests`，新加的 scripts/check_privacy.py 不在其中（这次手动跑过 ruff，没有问题）。改检查项归作者，所以没改。"
       ]
     },
     "removed": {
@@ -156,5 +231,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-12T03:24:14+00:00"
+  "saved_at": "2026-12-14T14:41:55+00:00"
 }
