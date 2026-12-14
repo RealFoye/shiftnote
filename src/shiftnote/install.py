@@ -92,8 +92,27 @@ def antigravity_hooks(cmd: str | None) -> dict:
     }
 
 
-def _mentions_shiftnote(group: object) -> bool:
-    return "shiftnote hook " in json.dumps(group)
+def _is_ours(handler: object) -> bool:
+    command = handler.get("command") if isinstance(handler, dict) else None
+    return isinstance(command, str) and (
+        command.startswith("shiftnote hook ")
+        or " -m shiftnote hook " in command
+        or (command.startswith("sh -c 'if command -v shiftnote ") and "exec shiftnote hook " in command)
+    )
+
+
+def _without_ours(groups: list) -> list:
+    """A matcher group may include another tool's handlers next to ours."""
+    kept = []
+    for group in groups:
+        handlers = group.get("hooks") if isinstance(group, dict) else None
+        if not isinstance(handlers, list) or not any(_is_ours(h) for h in handlers):
+            kept.append(group)
+            continue
+        others = [h for h in handlers if not _is_ours(h)]
+        if others:
+            kept.append({**group, "hooks": others})
+    return kept
 
 
 def merge_hooks(hooks: dict, ours: dict[str, list[dict]]) -> dict:
@@ -102,7 +121,7 @@ def merge_hooks(hooks: dict, ours: dict[str, list[dict]]) -> dict:
         existing = hooks.get(event, [])
         if not isinstance(existing, list):
             raise ValueError(f"hooks.{event} is not a list")
-        hooks[event] = [g for g in existing if not _mentions_shiftnote(g)] + groups
+        hooks[event] = _without_ours(existing) + groups
     return hooks
 
 
@@ -139,13 +158,21 @@ def _remove_ours(root: Path, rel: str) -> bool:
     path = root / rel
     data = _load(path, rel)
     hooks = data.get("hooks")
-    if not isinstance(hooks, dict) or not _mentions_shiftnote(hooks):
+    if not isinstance(hooks, dict):
         return False
-    for event in list(hooks):
-        if isinstance(hooks[event], list):
-            hooks[event] = [g for g in hooks[event] if not _mentions_shiftnote(g)]
-            if not hooks[event]:
+    changed = False
+    for event, groups in list(hooks.items()):
+        if not isinstance(groups, list):
+            continue
+        remaining = _without_ours(groups)
+        if remaining != groups:
+            changed = True
+            if remaining:
+                hooks[event] = remaining
+            else:
                 del hooks[event]
+    if not changed:
+        return False
     if not hooks:
         del data["hooks"]
     _dump(path, data)

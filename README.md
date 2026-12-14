@@ -69,7 +69,7 @@ The brief also flags these:
 - **Removed entries**: handoff entries the previous session deleted.
 - **Pending proposals**: goal changes waiting for the user.
 
-`shiftnote rerun <id>` re-runs the command behind a piece of evidence and compares the result. If the code has changed since, it prints how to restore the exact code the evidence was recorded on.
+`shiftnote rerun <id>` replays the command from its recorded directory and compares exit codes separately from the two pre-run code snapshots. Only rerun commands you trust. A matching exit code doesn’t mean the code matched. If the original dirty snapshot isn’t available, the code comparison is `unknown`. For older records without a directory, rerun warns and uses the current directory. If the recorded directory is gone or the command has been redacted, record a fresh run instead.
 
 ## Quick start
 
@@ -122,7 +122,7 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks (`--local`: this machine only, not for committing) |
 | `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here |
-| `shiftnote check` | Run the checks (and verify the goal lock, if on); non-zero exit on problems, for CI |
+| `shiftnote check` | Run every configured check once, including brief-only checks, and verify the goal lock if on. Non-zero exit on problems, for CI. |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 
 Filtering `shiftnote review` by agent or model:
@@ -135,7 +135,7 @@ shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # combine age
 shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
 ```
 
-`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--model` matches any model recorded in a session by its exact full name (case-sensitive). `--agent`, `--model` and `--since` filter sessions before `--last` is applied.
+`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--model` matches any model recorded in a session by its exact full name (case-sensitive). `--agent`, `--model` and `--since` filter sessions before `--last` is applied. Use a positive integer for `--last` and a calendar date in `YYYY-MM-DD` format for `--since` (inclusive, UTC).
 
 ## Agent support
 

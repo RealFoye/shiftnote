@@ -185,3 +185,58 @@ def test_shared_install_replaces_local_claude_hooks_but_keeps_other_settings(in_
     local = json.loads((in_repo / ".claude/settings.local.json").read_text())
     assert local == {"permissions": {"allow": ["Bash(make test)"]}}
     assert "shiftnote hook claude-code stop" in (in_repo / ".claude/settings.json").read_text()
+
+
+def test_ci_runs_each_check_once_even_when_limited_to_brief(repo):
+    config = repo / ".shiftnote/config.toml"
+    config.write_text(config.read_text().replace('run = "test -f ok"', 'run = "false"\nwhen = ["brief"]'))
+    result = shiftnote(repo, "check")
+    assert result.returncode == 1 and "ok: FAIL" in result.stdout
+    assert result.stdout.count("env: pass") == 1
+    assert "ok:" not in shiftnote(repo, "save").stdout
+
+
+@pytest.mark.parametrize("target,settings", [("claude-code", ".claude/settings.json"), ("codex", ".codex/hooks.json")])
+def test_reinstall_preserves_unrelated_handlers_inside_a_shared_group(repo, target, settings):
+    file = repo / settings
+    assert shiftnote(repo, "install", target).returncode == 0
+    conf = json.loads(file.read_text())
+    custom = {"type": "command", "command": "say done"}
+    conf["hooks"]["Stop"][0]["hooks"].insert(0, custom)
+    file.write_text(json.dumps(conf))
+    assert shiftnote(repo, "install", target).returncode == 0
+    groups = json.loads(file.read_text())["hooks"]["Stop"]
+    handlers = [h for g in groups for h in g["hooks"]]
+    assert handlers[0] == custom and len(handlers) == 2
+
+
+def test_migrating_local_settings_preserves_other_handlers(repo):
+    assert shiftnote(repo, "install", "claude-code", "--local").returncode == 0
+    file = repo / ".claude/settings.local.json"
+    conf = json.loads(file.read_text())
+    group = conf["hooks"]["PostToolUse"][0]
+    custom = {"type": "command", "command": "say done"}
+    group["hooks"].append(custom)
+    file.write_text(json.dumps(conf))
+    assert shiftnote(repo, "install", "claude-code").returncode == 0
+    assert json.loads(file.read_text())["hooks"] == {"PostToolUse": [{**group, "hooks": [custom]}]}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--last", "0"],
+        ["--last", "-1"],
+        ["--since", "2026-02-30"],
+        ["--since", "2026-1-1"],
+        ["--since", "yesterday"],
+    ],
+)
+def test_review_rejects_invalid_ranges(repo, args):
+    result = shiftnote(repo, "review", *args)
+    assert result.returncode == 2 and args[0] in result.stderr
+
+
+def test_review_explains_empty_date_filter(repo):
+    result = shiftnote(repo, "review", "--since", "2026-12-14")
+    assert result.returncode == 0 and "since 2026-12-14" in result.stdout

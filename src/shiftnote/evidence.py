@@ -118,11 +118,14 @@ def record_command(
     output: str,
     source: str,
     model: str | None = None,
+    cwd: Path | None = None,
 ) -> dict | None:
     """Log a shell command an agent ran (machine-local). Returns None for read-only commands."""
     if not command.strip() or is_trivial(command):
         return None
     rec = _base(cur, root, command=command, exit_code=exit_code, output=output, source=source)
+    if cwd is not None:
+        rec["cwd"] = cwd.resolve().relative_to(root.resolve()).as_posix()
     if model:
         rec["model"] = model  # the model the agent reported with this very command
     path = root / COMMANDS_DIR / f"{cur['key']}.jsonl"
@@ -203,10 +206,18 @@ def promote_cited(root: Path) -> list[str]:
     return promoted
 
 
-def run_and_record(root: Path, cur: dict, command: str, *, source: str = "shiftnote run", extra: dict | None = None):
+def run_and_record(
+    root: Path,
+    cur: dict,
+    command: str,
+    *,
+    cwd: Path | None = None,
+    source: str = "shiftnote run",
+    extra: dict | None = None,
+):
     """Run a shell command, echo its output live, and record it as evidence. Returns (exit_code, record)."""
-    cwd = Path.cwd()
-    rel_cwd = os.path.relpath(cwd, root) if cwd.resolve().is_relative_to(root.resolve()) else "."
+    cwd = cwd or Path.cwd()
+    rel_cwd = cwd.resolve().relative_to(root.resolve()).as_posix()
     state = capture(root)  # the code the command runs against
     started = time.monotonic()
     lines: deque[str] = deque(maxlen=400)

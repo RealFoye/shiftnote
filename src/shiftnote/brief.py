@@ -51,7 +51,9 @@ class CheckRow:
 
     @property
     def alarming(self) -> bool:
-        return self.verdict in ("contradicted", "regressed")
+        if self.now is not None:
+            return not self.now.passed
+        return bool(self.saved and self.saved.get("status") in {"fail", "timeout", "error"})
 
     def describe(self, code_changed: bool | None) -> str:
         before = self.saved.get("status") if self.saved else None
@@ -235,7 +237,14 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
             out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
                     "`shiftnote run -- <command>`.", ""]  # fmt: skip
     out.append("## Needs attention")
-    out += [f"- {item}" for item in attention] or ["- Nothing unusual: the checks agree with the last save."]
+    if attention:
+        out += [f"- {item}" for item in attention]
+    elif not rows or all(row.now is None for row in rows):
+        out.append("- No checks were run. See Checks below for the last recorded results.")
+    elif all(row.verdict == "confirmed" for row in rows):
+        out.append("- Nothing unusual: the checks agree with the last save.")
+    else:
+        out.append("- All checks run here passed. See Checks below for skipped checks and comparisons.")
 
     out += ["", _goals_heading(goal_diff)]
     goals_path = root / GOALS_PATH

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import shlex
 import sys
+from datetime import date
 from pathlib import Path
 
 from . import __version__, gitutil, hooks
@@ -16,7 +17,7 @@ from .doctor import diagnose, render
 from .evidence import load_evidence, promote_cited, run_and_record, summary
 from .goals import GoalDiff, approve, diff_goals
 from .install import INSTALLERS, install_git_hook
-from .record import capture, needs_save, save
+from .record import WorkState, changed_since, needs_save, save
 from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
@@ -30,6 +31,22 @@ NOT_A_TTY = (
 def _who(p: argparse.ArgumentParser) -> None:
     p.add_argument("--agent", help="who is running this, for agents without shiftnote hooks (e.g. cursor)")
     p.add_argument("--model", help="the model in use (e.g. gpt-5.2)")
+
+
+def _positive_count(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("expected a positive session count")
+    return count
+
+
+def _review_date(value: str) -> str:
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("expected a valid calendar date (YYYY-MM-DD)")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -65,8 +82,8 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
     p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
     p.add_argument("--model", help="only sessions matching this model name exactly (e.g. gpt-5.2)")
-    p.add_argument("--last", type=int, help="only the latest N sessions")
-    p.add_argument("--since", help="only sessions started on or after this date (YYYY-MM-DD)")
+    p.add_argument("--last", type=_positive_count, metavar="N", help="only the latest N sessions (N > 0)")
+    p.add_argument("--since", type=_review_date, metavar="YYYY-MM-DD", help="sessions started on or after this date")
 
     sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire")
 
@@ -151,7 +168,7 @@ def cmd_check(root: Path, *, goals_only: bool, staged: bool) -> int:
         else:
             print(f"shiftnote: {where} matches the approval of {diff.approved_at}.")
     if not (goals_only or staged):
-        for result in run_checks(root, cfg, "save"):
+        for result in run_checks(root, cfg):
             print(f"  {result.name}: {result.describe()} ({result.duration}s)")
             if not result.passed:
                 problems += 1
@@ -180,32 +197,55 @@ def cmd_run(root: Path, parts: list[str], ident: Identity | None) -> int:
     return code
 
 
+def _rerun_cwd(root: Path, old: dict) -> Path:
+    if "cwd" not in old:
+        # Legacy hook records have no cwd. Keep their caller-relative behavior, but don't imply certainty.
+        print("shiftnote: no original working directory recorded; using the current directory.", file=sys.stderr)
+        return Path.cwd()
+    rel = old["cwd"]
+    if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
+        raise ValueError("invalid recorded working directory; expected a path relative to the repository")
+    cwd = (root / rel).resolve()
+    if not cwd.is_relative_to(root.resolve()) or not cwd.is_dir():
+        raise ValueError(f"recorded working directory is missing or outside the repository: {rel!r}")
+    return cwd
+
+
 def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
     old = load_evidence(root, eid)
     if old is None:
         print(f"shiftnote: no evidence {eid} (only evidence cited in HANDOFF.md and saved is kept).", file=sys.stderr)
         return 2
+    command = old.get("command")
+    if not isinstance(command, str) or not command.strip() or "[redacted]" in command:
+        raise ValueError("original command is missing or redacted; record a fresh run instead")
+    cwd = _rerun_cwd(root, old)
     cur = current_session(root, ident)
     observe(root, cur)
-    print(f"shiftnote: re-running {eid}: {summary(old)}", file=sys.stderr)
-    code, new = run_and_record(root, cur, old.get("command", ""), source="shiftnote rerun", extra={"reruns": eid})
+    rel = cwd.relative_to(root.resolve()).as_posix()
+    print(f"shiftnote: re-running {eid} (cwd: {rel}): {summary(old)}", file=sys.stderr)
+    code, new = run_and_record(root, cur, command, cwd=cwd, source="shiftnote rerun", extra={"reruns": eid})
     save_state(root, cur)
     same_result = code == old.get("exit_code")
-    state = capture(root)
-    same_code = state.tree == old.get("tree") or (not old.get("dirty") and state.head == old.get("commit"))
+    # Compare the two inputs, not HEAD alone or files the command itself generated.
+    changes = changed_since(root, old, WorkState(head=new["commit"], tree=new["tree"]))
     lines = [
         "",
         f"shiftnote: rerun recorded as {new['id']}.",
         f"  result: exit {code} now vs exit {old.get('exit_code')} then ({'same' if same_result else 'DIFFERENT'})",
     ]
-    if same_code:
+    if changes is None:
+        lines.append("  code: unknown (the original snapshot is unavailable here)")
+    elif not changes:
         lines.append("  code: the same as when the evidence was recorded")
     else:
         lines.append(f"  code: differs. The original ran on {(old.get('commit') or '')[:7] or 'no commit yet'}"
                      + (" plus uncommitted changes" if old.get("dirty") else "") + ".")  # fmt: skip
-        if old.get("patch"):
-            lines.append(f"  to reproduce exactly: git stash -u && git checkout {old.get('commit')} && "
-                         f"git apply {old['patch']} && {old.get('command')}")  # fmt: skip
+    if (changes is None or changes) and old.get("patch"):
+        lines.append(
+            f"  To inspect the original code, use a separate checkout of {old.get('commit')} and git apply "
+            f"with the patch from this checkout: {old['patch']}"
+        )
     print("\n".join(lines), file=sys.stderr)
     return 0 if same_result else 1
 

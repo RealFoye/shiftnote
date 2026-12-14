@@ -58,7 +58,7 @@ hook 自动完成的事：
 - **被删掉的条目**：上一个会话删掉了交接条目。
 - **待确认的目标修改提议**。
 
-`shiftnote rerun <id>` 会重跑某条证据背后的命令，并对比结果。如果代码已经变了，它会告诉你怎么还原到当时的代码。
+`shiftnote rerun <id>` 在记录的工作目录里重跑命令，分别比较退出码和两次运行前的代码。只重跑你信任的命令。退出码相同，不代表代码相同。如果原来有未提交改动、现在又找不到当时的快照，代码对比会显示 `unknown`。旧记录没有工作目录时，会先提示再沿用当前目录；如果记录的目录已不存在，或命令已被打码，请重新执行 `shiftnote run`。
 
 ## 快速开始
 
@@ -111,7 +111,7 @@ git add AGENTS.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/ho
 | `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook（`--local`：只给本机用，不提交） |
 | `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发 |
-| `shiftnote check` | 运行检查（打开目标锁定时，也核对目标层），有问题时返回非零，供 CI 使用 |
+| `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
 按 agent 或模型筛选 `shiftnote review`：
@@ -124,7 +124,7 @@ shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # 组合筛�
 shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
 ```
 
-`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--model` 按完整模型名精确匹配（区分大小写），命中会话里记录的任一模型即保留该会话。`--agent`、`--model` 和 `--since` 都会在 `--last` 之前生效。
+`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--model` 按完整模型名精确匹配（区分大小写），命中会话里记录的任一模型即保留该会话。`--agent`、`--model` 和 `--since` 都会在 `--last` 之前生效。`--last` 需要正整数；`--since` 需要有效日期，格式是 `YYYY-MM-DD`（按 UTC 计算，含当天）。
 
 ## 各家 agent 的支持情况
 

@@ -273,3 +273,115 @@ def test_edits_made_before_a_session_starts_are_credited_to_no_one(repo):
     handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "cc1"})
     handle("claude-code", "stop", {"cwd": str(repo), "session_id": "cc1", "stop_hook_active": True})
     assert all(not s.get("handoff_added") for s in all_states(repo))
+
+
+def test_rerun_respects_original_subdirectory(repo):
+    write(repo, "sub dir/data.txt", "test input\n")
+    first = shiftnote(repo / "sub dir", "run", "--", "test", "-f", "data.txt")
+    eid = evidence_id(first.stderr)
+    assert first.returncode == 0
+    again = shiftnote(repo, "rerun", eid)
+    assert again.returncode == 0 and "the same as when" in again.stderr
+    assert "cwd: sub dir" in again.stderr
+
+
+def test_rerun_does_not_substitute_a_missing_directory(repo):
+    folder = repo / "empty"
+    folder.mkdir()
+    first = shiftnote(folder, "run", "true")
+    folder.rmdir()
+    again = shiftnote(repo, "rerun", evidence_id(first.stderr))
+    assert again.returncode == 2 and "working directory" in again.stderr
+    assert "rerun recorded" not in again.stderr
+
+
+def test_hook_records_relative_cwd_and_replays_after_promotion(repo):
+    write(repo, "nested/input.txt", "ok\n")
+    handle(
+        "claude-code",
+        "post-tool-use",
+        {
+            "cwd": str(repo / "nested"),
+            "session_id": "hook-1",
+            "tool_name": "Bash",
+            "tool_input": {"command": "test -f input.txt"},
+            "tool_response": {"stdout": ""},
+        },
+    )
+    from shiftnote.evidence import local_commands
+
+    rec = local_commands(repo)[0]
+    assert rec["cwd"] == "nested"
+    add_dead_end(repo, f"test [{rec['id']}]")
+    assert promote_cited(repo) == [rec["id"]]
+    assert shiftnote(repo, "rerun", rec["id"]).returncode == 0
+
+
+def test_rerun_distinguishes_dirty_code_from_same_commit(repo):
+    first = shiftnote(repo, "run", "--", "test", "-f", "ok")
+    write(repo, "src.txt", "changed without committing\n")
+    again = shiftnote(repo, "rerun", evidence_id(first.stderr))
+    assert again.returncode == 0 and "(same)" in again.stderr
+    assert "code: differs" in again.stderr
+
+
+def test_rerun_compares_inputs_before_the_command_runs(repo):
+    first = shiftnote(repo, "run", "printf 'test output' > generated.txt")
+    (repo / "generated.txt").unlink()
+    commit_all(repo, "record evidence only")
+    again = shiftnote(repo, "rerun", evidence_id(first.stderr))
+    assert again.returncode == 0 and "the same as when" in again.stderr
+
+
+def test_rerun_cannot_confirm_a_missing_dirty_snapshot(repo):
+    write(repo, "src.txt", "experiment\n")
+    proc = shiftnote(repo, "run", "true")
+    eid = evidence_id(proc.stderr)
+    rec = load_evidence(repo, eid)
+    rec["tree"] = "0" * 40  # the dirty snapshot exists only in the original clone
+    write(repo, f".shiftnote/evidence/{eid}.json", json.dumps(rec))
+    write(repo, "src.txt", "v1\n")
+    again = shiftnote(repo, "rerun", eid)
+    assert "code: unknown" in again.stderr and "the same as when" not in again.stderr
+
+
+def test_same_agent_sessions_starting_together_keep_separate_keys():
+    from datetime import UTC, datetime
+
+    from shiftnote.session import _key
+
+    instant = datetime(2026, 1, 1, tzinfo=UTC)
+    left = Identity("codex", "019b1234-aaaa")
+    right = Identity("codex", "019b1234-bbbb")
+    assert _key(left, instant) != _key(right, instant)
+
+
+def test_refreshing_a_record_keeps_the_time_of_its_last_save(repo):
+    cur = start_session(repo, Identity("codex", "s1"))
+    status = {"checks": {"tests": {"status": "pass"}}, "saved_at": "2026-01-01T12:00:00+00:00"}
+    write_record(repo, cur, status=status)
+    refreshed = write_record(repo, cur)
+    assert refreshed["saved_at"] == status["saved_at"]
+
+
+@pytest.mark.parametrize("command", ["", "echo [redacted]"])
+def test_rerun_does_not_compare_an_incomplete_command(repo, command):
+    proc = shiftnote(repo, "run", "true")
+    eid = evidence_id(proc.stderr)
+    rec = load_evidence(repo, eid)
+    rec["command"] = command
+    write(repo, f".shiftnote/evidence/{eid}.json", json.dumps(rec))
+    again = shiftnote(repo, "rerun", eid)
+    assert again.returncode == 2 and "missing or redacted" in again.stderr
+    assert "rerun recorded" not in again.stderr
+
+
+def test_rerun_keeps_legacy_caller_directory_with_an_explicit_warning(repo):
+    write(repo, "nested/input.txt", "test\n")
+    proc = shiftnote(repo / "nested", "run", "test -f input.txt")
+    eid = evidence_id(proc.stderr)
+    rec = load_evidence(repo, eid)
+    del rec["cwd"]
+    write(repo, f".shiftnote/evidence/{eid}.json", json.dumps(rec))
+    again = shiftnote(repo / "nested", "rerun", eid)
+    assert again.returncode == 0 and "no original working directory" in again.stderr

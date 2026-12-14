@@ -24,7 +24,8 @@ def build_review(
         filters.append(f"model {model!r}")
     if since:
         records = [r for r in records if str(r.get("started_at", "")) >= since]
-    if last:
+        filters.append(f"since {since}")
+    if last is not None:
         records = records[:last]
     out = ["# shiftnote review", ""]
     if not records:

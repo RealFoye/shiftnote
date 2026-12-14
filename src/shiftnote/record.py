@@ -60,7 +60,10 @@ def uncommitted_changes(root: Path, state: WorkState) -> list[str]:
 def changed_since(root: Path, record: dict | None, state: WorkState) -> list[str] | None:
     """Work changes since a saved record, or None if the record is missing or not in this clone's history."""
     ref = base_ref(root, record)
-    return None if ref is None else work_changes(root, ref, state.tree)
+    if ref is None or (record and record.get("dirty") and ref != record.get("tree")):
+        # A commit is not a reliable fallback for an unavailable uncommitted snapshot.
+        return None
+    return work_changes(root, ref, state.tree)
 
 
 def save(root: Path, cfg: Config, *, session: str | None = None) -> tuple[dict, list[CheckResult]]:

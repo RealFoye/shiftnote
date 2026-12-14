@@ -108,7 +108,8 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
         return None
 
     state = capture(root)
-    touched = changed_handoff or cur.pop("handoff_changed_this_turn", False)
+    # Always consume the flag, including when this Stop was the first to notice the edit.
+    touched = cur.pop("handoff_changed_this_turn", False) or changed_handoff
     cur["turns_since_handoff"] = 0 if touched else cur.get("turns_since_handoff", 0) + 1
 
     why, optional = None, False
@@ -176,7 +177,7 @@ def handle(agent: str, event: str, payload: dict) -> dict | None:
         observe(root, cur)
         if inp.tool_kind == "shell" and inp.command:
             record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
-                           source=f"hook:{agent}", model=inp.model)  # fmt: skip
+                           source=f"hook:{agent}", model=inp.model, cwd=inp.cwd or Path.cwd())  # fmt: skip
         save_state(root, cur)
         return adapter.nothing()
     if event == "stop":

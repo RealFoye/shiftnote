@@ -130,3 +130,21 @@ def test_needs_save(repo):
     config = repo / ".shiftnote/config.toml"
     config.write_text(config.read_text().replace("test -f ok", "test -e ok"))
     assert needs_save(repo, load_config(repo))
+
+
+def test_brief_does_not_reassure_about_a_still_failing_check(repo):
+    approve(repo, load_config(repo), "initial", by="Tester")
+    (repo / "ok").unlink()
+    commit_all(repo, "break check")
+    save(repo, load_config(repo))
+    text = brief(repo)
+    assert "Check `ok` still failing" in text
+    assert "Nothing unusual" not in text
+
+
+def test_brief_does_not_claim_verification_when_checks_were_skipped(repo):
+    approve(repo, load_config(repo), "initial", by="Tester")
+    save(repo, load_config(repo))
+    text = build_brief(repo, load_config(repo), run=False)
+    assert "checks agree" not in text
+    assert "No checks were run" in text

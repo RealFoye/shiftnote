@@ -75,5 +75,6 @@ def run_check(root: Path, check: Check) -> CheckResult:
     return CheckResult(check.name, check.run, status, code, round(time.monotonic() - start, 2), tail)
 
 
-def run_checks(root: Path, cfg: Config, phase: str) -> list[CheckResult]:
-    return [run_check(root, check) for check in cfg.checks if phase in check.when]
+def run_checks(root: Path, cfg: Config, phase: str | None = None) -> list[CheckResult]:
+    """Run each check once. Only automatic brief/save runs are filtered by phase."""
+    return [run_check(root, check) for check in cfg.checks if phase is None or phase in check.when]

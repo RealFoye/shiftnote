@@ -291,3 +291,13 @@ def test_edits_credit_the_editing_session_at_once(repo):
     states = {s["agent"]: s for s in all_states(repo)}
     assert states["antigravity"]["handoff_added"] == {"next": ["- antigravity: document --model"]}
     assert not states["claude-code"].get("handoff_added")
+
+
+def test_a_handoff_first_seen_at_stop_resets_only_one_turn(repo):
+    set_config(repo, handoff="remind_after_turns = 2")
+    save(repo, load_config(repo))
+    claude(repo, "session-start")
+    append_handoff(repo, "new decision")
+    assert claude(repo, "stop") is None
+    assert claude(repo, "stop") is None
+    assert blocked(claude(repo, "stop"))

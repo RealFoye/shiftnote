@@ -55,7 +55,8 @@ def _slug(text: str) -> str:
 
 
 def _key(ident: Identity, started: datetime) -> str:
-    sid = re.sub(r"[^A-Za-z0-9]", "", ident.session_id or "")[:8] or secrets.token_hex(4)
+    # Time-ordered agent IDs often share their first eight characters in parallel sessions.
+    sid = sha256(ident.session_id.encode())[-12:] if ident.session_id else secrets.token_hex(6)
     return f"{started:%Y%m%d-%H%M%S}-{_slug(ident.agent)}-{sid}"
 
 
@@ -237,6 +238,8 @@ def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict | 
     if status is not None:
         record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
         record["saved_at"] = status.get("saved_at")
+    elif "saved_at" in existing:
+        record["saved_at"] = existing["saved_at"]
     active = record["commits"] or record["handoff"]["added"] or record["handoff"]["removed"] or record["checks"]
     if not (active or path.exists()):
         return None
