@@ -1,0 +1,20 @@
+{
+  "id": "ev-3af59e",
+  "command": ".venv/bin/python -m pytest -q tests/test_attribution.py",
+  "exit_code": 1,
+  "output_tail": "        observe(repo, st)\n>       assert theirs not in credited(st)\nE       AssertionError: assert '1fd42727c0d9e0d715bd09d72fe43a720c77f324' not in ['1fd42727c0d9e0d715bd09d72fe43a720c77f324']\nE        +  where ['1fd42727c0d9e0d715bd09d72fe43a720c77f324'] = credited({'key': '20261215-031042-claude-code-7785afee48bb', 'agent': 'claude-code', 'session_id': 'a', 'models': [], ...})\n\ntests/test_attribution.py:74: AssertionError\n_________ test_work_recorded_by_another_session_is_not_credited_again __________\n\nrepo = PosixPath('/private/var/folders/cc/9krdfwls1p1530yzqp3jyttw0000gn/T/pytest-of-foye/pytest-168/test_work_recorded_by_another_0/proj')\n\n    def test_work_recorded_by_another_session_is_not_credited_again(repo):\n        git(repo, \"checkout\", \"-q\", \"-b\", \"feature\")\n        append_handoff(repo, \"codex: chose SQLite\")\n        write(repo, \"src.txt\", \"v2\\n\")\n        theirs = commit_all(repo, \"codex work\")\n        record = {\n            \"version\": 1,\n            \"key\": \"20261201-000000-codex-feedfacefeed\",\n            \"agent\": \"codex\",\n            \"commits\": [{\"sha\": theirs, \"subject\": \"codex work\"}],\n            \"handoff\": {\"added\": {\"next\": [\"- codex: chose SQLite\"]}, \"removed\": {}},\n        }\n        sessions = repo / \".shiftnote\" / \"sessions\"\n        sessions.mkdir(parents=True, exist_ok=True)\n        (sessions / f\"{record['key']}.json\").write_text(json.dumps(record))\n        commit_all(repo, \"codex session record\")\n        git(repo, \"checkout\", \"-q\", \"main\")\n        st = session(repo)\n        git(repo, \"merge\", \"-q\", \"--ff-only\", \"feature\")\n        observe(repo, st)\n>       assert theirs not in credited(st)\nE       AssertionError: assert 'eda5f47d41622d6e39c0d67a6b11bb9be0efb91a' not in ['9311954e7b6a06fe948e2d54b5745c4b0746e829', 'eda5f47d41622d6e39c0d67a6b11bb9be0efb91a']\nE        +  where ['9311954e7b6a06fe948e2d54b5745c4b0746e829', 'eda5f47d41622d6e39c0d67a6b11bb9be0efb91a'] = credited({'key': '20261215-031043-claude-code-7785afee48bb', 'agent': 'claude-code', 'session_id': 'a', 'models': [], ...})\n\ntests/test_attribution.py:117: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_attribution.py::test_commits_brought_in_by_a_merge_are_not_credited\nFAILED tests/test_attribution.py::test_work_done_while_the_session_was_idle_is_not_credited\nFAILED tests/test_attribution.py::test_work_recorded_by_another_session_is_not_credited_again\n3 failed, 2 passed in 1.26s",
+  "recorded_at": "2026-12-15T03:10:43+00:00",
+  "commit": "e2c907d0766276673201a4aad555151e18f23287",
+  "tree": "cd42cb59e2bf7d7c05056b567151fa106f178a1b",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-051413-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 1.5,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-3af59e.patch",
+  "changed_files": [
+    "tests/test_attribution.py"
+  ]
+}

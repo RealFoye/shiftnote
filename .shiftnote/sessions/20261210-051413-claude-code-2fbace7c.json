@@ -7,10 +7,22 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-14T14:41:55+00:00",
+  "last_seen_at": "2026-12-15T03:14:13+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "d97b29c164fca346d86a192db173e691fd4f1292",
+  "end_commit": "e2c907d0766276673201a4aad555151e18f23287",
   "commits": [
+    {
+      "sha": "e2c907d0766276673201a4aad555151e18f23287",
+      "subject": "Record the planned fix for crediting merged-in and external commits"
+    },
+    {
+      "sha": "9d63246e0c18fb5b620a96f80d8c4484e978c5d0",
+      "subject": "List the platforms CI passed on, and record the review of d97b29c"
+    },
+    {
+      "sha": "b32037b343eead9ea9ce79162fb0df6e72bb65a7",
+      "subject": "Find a scripted session's state by its session id"
+    },
     {
       "sha": "d97b29c164fca346d86a192db173e691fd4f1292",
       "subject": "fix: verify reruns against their original context and preserve hooks"
@@ -153,7 +165,8 @@
         "- \"连续 N 轮没更新交接\"的收工提醒会误报：交接明明每轮都在更新，第 N 轮还是提醒。原因是计数只在 Stop 自己看到交接变化时才清零，而 Claude Code 的 PostToolUse 在编辑当时就已经看到并记下了，等到 Stop 再看就\"没有新变化\"。本会话在 1bc289a 更新并提交了交接，结束时仍被提醒\"10 轮没更新\"，就是这个原因；之前那次 10 轮提醒很可能也是。复现 [ev-9866ed]。已改成：任何一次观察看到交接变化，就标记本轮已更新，Stop 按这个标记清零。修复后全量测试 [ev-397bee]。",
         "- 干净安装检查第一版在 macOS 上误报“包不是从新 venv 导入的” [ev-a35d86]：`TMPDIR` 以 `/` 结尾，拼出的路径里有 `//`，和 Python 报的路径按字符串比对不上（`/var` 也是 `/private/var` 的链接）。已改成在 Python 里先解析真实路径再比较（badfb3b），之后通过 [ev-97bc40]。",
         "- 把另一条分支合并进来后，`shiftnote save` 把那条分支的提交和 HANDOFF 条目也记到了做合并的会话名下，同一批东西被两个会话重复认领 [ev-444b26]。本会话（20261211-024043-claude-code-c6351b39）合并 main（97ab372）后，名下多了 main 的 4 个提交（1bc289a、f818cf5、60527b8、03b735d），还有实验会话写的条目：正式实验的 3 条决策、2 条踩坑、1 条发现、“M2 后续”，以及被它删掉的两条旧条目。这些都不是本会话做的，实际作者是 20261210-051413-claude-code-2fbace7c 等会话。原因：`session._commits` 取的是会话起点到 HEAD 的全部提交（`start..head`），交接条目又是拿会话开始时的 HANDOFF 和现在比，合并进来的内容都会被当成本会话做的。换成 rebase 也一样。`.shiftnote/` 不归 agent 改，所以错的记录没有手改；看 `shiftnote review` 时要知道这一点。",
-        "- 归属又记错了一次，和 9dee258 里记下的是同一个问题。这次是快进合并 `claude/blissful-bouman-606676`，以及外部 agent 直接在本地提交 d97b29c 之后，本会话（20261210-051413-claude-code-2fbace7c）的 hook 观察到新提交，就把它们都记到了本会话名下。实际作者如下：9748224 到 9dee258 是\"Add pre-push checks to shiftnote\"会话（claude-code，会话 c6351b39）做的；d97b29c 是作者在 Dot 上用 GPT‑6.3 Astra（Persistent）子代理做的，按作者贴来的记录，它不经过 shiftnote 的 hook。`.shiftnote/` 不归 agent 改，所以错的记录没有手改，看 `shiftnote review` 时以这条为准。修复已经有任务卡片（Fix shiftnote crediting merged-in work to merger）。"
+        "- 归属又记错了一次，和 9dee258 里记下的是同一个问题。这次是快进合并 `claude/blissful-bouman-606676`，以及外部 agent 直接在本地提交 d97b29c 之后，本会话（20261210-051413-claude-code-2fbace7c）的 hook 观察到新提交，就把它们都记到了本会话名下。实际作者如下：9748224 到 9dee258 是\"Add pre-push checks to shiftnote\"会话（claude-code，会话 c6351b39）做的；d97b29c 是作者在 Dot 上用 GPT‑6.3 Astra（Persistent）子代理做的，按作者贴来的记录，它不经过 shiftnote 的 hook。`.shiftnote/` 不归 agent 改，所以错的记录没有手改，看 `shiftnote review` 时以这条为准。修复已经有任务卡片（Fix shiftnote crediting merged-in work to merger）。",
+        "- 修好\"合并或外部提交被记到当前会话名下\"（2026-12-15，作者同意先修再公开）。复现：合并带进来的提交、会话闲置时别人做的提交和交接修改、已经记在别的会话名下的工作，三种情况都被记给了正在观察的会话 [ev-3af59e]。现在一个新提交要满足：提交时间不早于这个会话上一次观察的时间（闲置超过 2 小时回来的会话，只认最近 10 分钟的），并且没有记在别的会话状态或记录里；交接条目要求 HANDOFF.md 在这段时间里被改过，且不在别的会话记录里。和原计划的差别：闲置回来的会话不是一律不记，而是只认最近 10 分钟，否则它回来第一步做的事会漏记。修复后全量 [ev-2fbed7]。已有的错误记录（本会话名下的 9748224 到 9dee258、d97b29c）没有回改。"
       ],
       "findings": [
         "- 2026-12-10 第一次真实试用：Codex（gpt-6.2-sol）给 `review` 加了 `--agent`；Antigravity（gemini-4-neon-high）补了 README。两者都拿到了开工简报，用 `shiftnote run` 记了证据，写了交接记录。Antigravity 和 Claude Code 的真实 hook 数据与官方文档一致；Claude Code 的 PostToolUse 不带模型名，和文档说的一样。",
@@ -231,5 +244,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-14T14:41:55+00:00"
+  "saved_at": "2026-12-15T03:14:13+00:00"
 }

@@ -1,0 +1,21 @@
+{
+  "id": "ev-2fbed7",
+  "command": ".venv/bin/python -m pytest -q",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 37%]\n........................................................................ [ 74%]\n.................................................                        [100%]\n193 passed in 39.46s",
+  "recorded_at": "2026-12-15T03:12:12+00:00",
+  "commit": "e2c907d0766276673201a4aad555151e18f23287",
+  "tree": "5771f3b06cbdc2d852ee03ffa524961b71366374",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261210-051413-claude-code-2fbace7c",
+  "source": "shiftnote run",
+  "duration": 39.63,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-2fbed7.patch",
+  "changed_files": [
+    "src/shiftnote/session.py",
+    "tests/test_attribution.py"
+  ]
+}
