@@ -153,6 +153,12 @@
   - 搜索：GitHub 简介改成带 Claude Code、Codex、Antigravity 和 handoff 的句子，加了 20 个标签（GitHub 上限），README 开头加了"非官方项目"的声明，中英文互链改成"English | 简体中文"的格式。仓库仍是私有。
   - 顺手修了快速开始里 `git add` 漏掉 CLAUDE.md 的问题。
 
+- 2026-12-15 作者让发布到 PyPI（"发布吧"）。做法是可信发布（Trusted Publishing）：推送 `v*` 标签后，.github/workflows/publish.yml 依次核对标签和版本号、跑测试、打包、`twine check`，然后上传 PyPI，并建一个带安装包的 GitHub Release。不存任何令牌。agent 决定，理由：PyPI 推荐这种方式，agent 也不该经手作者的 PyPI 令牌。
+  - 发布前核对过：PyPI 上没有 shiftnote、shift-note、shift_note 这些名字；本地打出的 sdist 和 wheel 都通过 `twine check`，分类名用 trove-classifiers 核对过都合法；wheel 装进新环境能运行。
+  - 源码包里不带 tests：原先带了 test_*.py，却缺 conftest.py，从源码包跑测试会失败（MANIFEST.in 里用了 `prune tests`）。
+  - README.md 里的 4 处相对链接改成 GitHub 完整地址，因为 PyPI 会把 README.md 当项目页面显示。
+  - 还差作者自己做的一步：在 PyPI 上登记 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi），之后才能推标签。
+
 ## 目标修改提议
 
 - 建议把 `scripts/` 加进 lint 检查：`.shiftnote/config.toml` 和 AGENTS.md 里的 lint 命令只查 `src tests`，新加的 scripts/check_privacy.py 不在其中（这次手动跑过 ruff，没有问题）。改检查项归作者，所以没改。

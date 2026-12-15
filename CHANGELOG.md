@@ -2,10 +2,10 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-15)
 
-The first version meant for other people. Nothing has been published to PyPI yet, and no earlier version was
-released, so this entry describes everything that exists now.
+The first release, and the first on PyPI. No earlier version was released, so this entry describes everything
+that exists now.
 
 ### The handoff record
 
@@ -69,4 +69,6 @@ released, so this entry describes everything that exists now.
   `docs/AGENT_START.md` (linked from `AGENTS.md`) walks it through asking the user first, installing,
   setting up the project and hooks, and checking the result. `shiftnote doctor` now ends with
   `Result: PASS` or `Result: FAIL`, so an agent can tell whether the setup works.
+- Releases: pushing a `v*` tag runs the tests, publishes to PyPI through Trusted Publishing (no stored token) and
+  creates a GitHub release with the built files (`.github/workflows/publish.yml`).
 - Python 3.11 or newer, standard library only.

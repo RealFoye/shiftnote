@@ -2,7 +2,7 @@
 
 **A shared handoff record for projects that move between coding agents such as Claude Code, Codex and Antigravity. Claims point to recorded evidence, dead ends without it are flagged, and every entry shows which agent and which model wrote it.**
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](https://github.com/RealFoye/shiftnote/blob/main/README.zh-CN.md)
 
 An unofficial project, not affiliated with Anthropic, OpenAI or Google.
 
@@ -27,7 +27,7 @@ When you're done, run `shiftnote doctor`, tell me whether it says PASS,
 and tell me what changed, where shiftnote is installed, and what to try first.
 ```
 
-The agent's instructions are in [docs/AGENT_START.md](docs/AGENT_START.md). To install it yourself, see [Quick start](#quick-start).
+The agent's instructions are in [docs/AGENT_START.md](https://github.com/RealFoye/shiftnote/blob/main/docs/AGENT_START.md). To install it yourself, see [Quick start](#quick-start).
 
 ## How it works
 
@@ -207,7 +207,7 @@ Alpha (v0.2).
 
 **Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
 
-**Is it better than a plain handoff file?** We compared it with a plain `HANDOFF.md` that has the same sections and the same instructions in `AGENTS.md`, without shiftnote's evidence, attribution, brief or hooks. The design, both pilots and all the results are in [docs/experiment.zh-CN.md](docs/experiment.zh-CN.md) (in Chinese).
+**Is it better than a plain handoff file?** We compared it with a plain `HANDOFF.md` that has the same sections and the same instructions in `AGENTS.md`, without shiftnote's evidence, attribution, brief or hooks. The design, both pilots and all the results are in [docs/experiment.zh-CN.md](https://github.com/RealFoye/shiftnote/blob/main/docs/experiment.zh-CN.md) (in Chinese).
 
 - **Dead ends, and decisions the user made in conversation: no difference.** In short sessions, Claude Code wrote them into the plain file just as well. In both arms, the next agent (Codex) avoided the dead ends and followed the user's decisions.
 - **False claims: a difference, but a narrow one.** In 48 handoffs, each with one planted false claim (six kinds; the next agent was Claude Code in half and Codex in half), no agent in either arm acted on a false claim it relied on: they checked those claims either way. The difference was in claims the next agent didn't need for its own task. With the plain file, 3 of 24 handoffs passed such a claim on unchanged. With shiftnote, none of the 24 did: the brief marks dead ends that have no evidence, and the agent checked them and corrected the record. At this sample size the difference is not statistically significant (p = 0.23).
@@ -233,7 +233,7 @@ Checks before pushing or releasing:
 
 - **Privacy check.** `python3 scripts/check_privacy.py` scans the files git would commit (tracked files, plus untracked files that aren't ignored) for home-folder paths such as `/Users/<name>/`, email addresses (GitHub no-reply and reserved example domains are fine), and API keys or tokens. It runs with every `pytest` run. Known safe hits are allow-listed in the script, each with the reason.
 - **Clean install.** `sh scripts/clean_install_check.sh` exports the last commit with `git archive`, installs it into a fresh venv, runs the tests against the installed package, and smoke-runs `shiftnote --version` and `shiftnote doctor`. Set `PYTHON=python3.13` to pick the interpreter.
-- **Changelog.** Each version's changes are listed in [CHANGELOG.md](CHANGELOG.md).
+- **Changelog.** Each version's changes are listed in [CHANGELOG.md](https://github.com/RealFoye/shiftnote/blob/main/CHANGELOG.md).
 - **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
 
 Passed so far: CI on Ubuntu and macOS with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS with Python 3.12, 3.13 and 3.14. Windows hasn't been tested.
