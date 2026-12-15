@@ -7,10 +7,18 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-15T03:14:13+00:00",
+  "last_seen_at": "2026-12-15T03:23:36+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "e2c907d0766276673201a4aad555151e18f23287",
+  "end_commit": "433cef42755e0923bd72df17dec389abdb51fee0",
   "commits": [
+    {
+      "sha": "433cef42755e0923bd72df17dec389abdb51fee0",
+      "subject": "Record the attribution fix in the handoff"
+    },
+    {
+      "sha": "31b3c7a44d6366d0de6b3f630ce6cc07b7c54c4a",
+      "subject": "Credit a session only with work that could be its own"
+    },
     {
       "sha": "e2c907d0766276673201a4aad555151e18f23287",
       "subject": "Record the planned fix for crediting merged-in and external commits"
@@ -187,7 +195,8 @@
         "- 两份 README 本来就不完全一致：中文版没有“配置”和“相关工作”两节，开头的语言链接也不是作者规则里的“English | 简体中文”格式。这次没动这些，只在两边加了内容一致的“开发”一节。",
         "- 2026-12-12 合并 main 后的隐私扫描：experiments/m2/ 里已提交的 results/ 和 tasks/ 没有家目录路径，也没有 `/private`、`/var/folders` 这类本机路径；`experiments/m2/runs/`（原始会话记录）被 experiments/m2/.gitignore 忽略，扫描不会碰到。唯一的命中是上面那些虚构邮箱。",
         "- 外部 agent 提交 d97b29c 的审查（2026-12-14，17 个文件，自带复核日志 docs/shiftnote-review-2026-12-14.md）。合入后全量 188 个测试、lint、隐私检查都通过。\n  - 它修好了 60527b8 里的一个漏洞：Stop 自己先看到交接变化时，`or` 短路，\"本轮已更新\"的标记没被清掉，下一轮会被误算成也更新过。现在标记每次都会被清掉。\n  - rerun 改成比较两次运行前的代码，不再比较命令跑完后的工作区（以前命令自己生成的文件会被算成代码变了）；按记录的工作目录重跑；命令缺失或被打码时拒绝执行，错误会显示成一行 `shiftnote: ...`。\n  - 安装和迁移 hook 时只删 shiftnote 自己的 handler，同组里别的工具的命令会保留。核对过历史上写出过的三种命令写法都能认出来：`解释器 -m shiftnote hook`、`shiftnote hook`、`sh -c '...exec shiftnote hook'`。\n  - 会话 key 的末段从会话 ID 的前 8 位改成会话 ID 的哈希摘要，避免同一秒启动、前缀相同的 Codex 会话（UUIDv7）撞名。这让 experiments/m2/run.py 按文件名找会话状态的写法失效，已改成按状态里的 session_id 查找，两个方向空跑通过。\n  - 行为变化：简报现在把\"一直失败\"的检查也列进\"需要注意\"，以前只列结果变了的。",
-        "- GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。"
+        "- GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。",
+        "- 2026-12-15 按作者的开源规则补齐公开前缺的两项（作者说\"先补上\"）：\n  - agent 安装：两份 README 开头加了\"交给你的 agent 安装\"的提示词；新写 docs/AGENT_START.md（AGENTS.md 指向它），分步骤写，先问再改，每步写明怎么算成功、失败怎么办；`shiftnote doctor` 最后一行改成 `Result: PASS` / `Result: FAIL`，当作自检用。\n  - 在临时目录里照 AGENT_START 实际走了一遍：从 GitHub 地址装进临时 venv，init 保留了项目原有的 AGENTS.md 内容，check、install、doctor 都和说明一致；PATH 里找不到 shiftnote 时 doctor 报 FAIL 并说明原因。\n  - 搜索：GitHub 简介改成带 Claude Code、Codex、Antigravity 和 handoff 的句子，加了 20 个标签（GitHub 上限），README 开头加了\"非官方项目\"的声明，中英文互链改成\"English | 简体中文\"的格式。仓库仍是私有。\n  - 顺手修了快速开始里 `git add` 漏掉 CLAUDE.md 的问题。"
       ],
       "next": [
         "- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。",
@@ -244,5 +253,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-15T03:14:13+00:00"
+  "saved_at": "2026-12-15T03:23:36+00:00"
 }

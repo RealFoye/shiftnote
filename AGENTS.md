@@ -1,5 +1,8 @@
 # AGENTS.md
 
+**Installing shiftnote into another project?** Follow [docs/AGENT_START.md](docs/AGENT_START.md). This file holds
+the rules for developing shiftnote itself. 要把 shiftnote 装到别的项目里，照 docs/AGENT_START.md 做；本文件是开发 shiftnote 本身的规则。
+
 shiftnote 的开发规则，所有 agent 和人都按这里来。
 
 ## 环境和命令

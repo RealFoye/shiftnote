@@ -147,6 +147,12 @@
   - 行为变化：简报现在把"一直失败"的检查也列进"需要注意"，以前只列结果变了的。
 - GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。
 
+- 2026-12-15 按作者的开源规则补齐公开前缺的两项（作者说"先补上"）：
+  - agent 安装：两份 README 开头加了"交给你的 agent 安装"的提示词；新写 docs/AGENT_START.md（AGENTS.md 指向它），分步骤写，先问再改，每步写明怎么算成功、失败怎么办；`shiftnote doctor` 最后一行改成 `Result: PASS` / `Result: FAIL`，当作自检用。
+  - 在临时目录里照 AGENT_START 实际走了一遍：从 GitHub 地址装进临时 venv，init 保留了项目原有的 AGENTS.md 内容，check、install、doctor 都和说明一致；PATH 里找不到 shiftnote 时 doctor 报 FAIL 并说明原因。
+  - 搜索：GitHub 简介改成带 Claude Code、Codex、Antigravity 和 handoff 的句子，加了 20 个标签（GitHub 上限），README 开头加了"非官方项目"的声明，中英文互链改成"English | 简体中文"的格式。仓库仍是私有。
+  - 顺手修了快速开始里 `git add` 漏掉 CLAUDE.md 的问题。
+
 ## 目标修改提议
 
 - 建议把 `scripts/` 加进 lint 检查：`.shiftnote/config.toml` 和 AGENTS.md 里的 lint 命令只查 `src tests`，新加的 scripts/check_privacy.py 不在其中（这次手动跑过 ruff，没有问题）。改检查项归作者，所以没改。

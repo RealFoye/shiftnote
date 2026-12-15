@@ -1,8 +1,10 @@
 # shiftnote
 
-**给在多个 coding agent 之间来回交接的项目，配一份共享的工作记录。说法附上工具记录的证据，没有证据的踩坑会被标出来，每一条都写明是哪个 agent、哪个模型写的。**
+**给在 Claude Code、Codex、Antigravity 等 coding agent 之间来回交接的项目，配一份共享的交接记录。说法附上工具记录的证据，没有证据的踩坑会被标出来，每一条都写明是哪个 agent、哪个模型写的。**
 
-[English](README.md)
+[English](README.md) | 简体中文
+
+非官方项目，与 Anthropic、OpenAI、Google 无关。
 
 现在一个项目会在 Claude Code、Codex、Antigravity 之间，以及 Claude、GPT、Gemini 各系列模型之间来回交接。项目文件夹每个 agent 都能看，但对话里发生的事，彼此看不到：
 
@@ -12,6 +14,20 @@
 - **谁做了什么**：哪个 agent、哪个模型改了东西、同意了什么、否决了什么，人来 review 时说不清。
 
 靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。
+
+## 交给你的 agent 安装
+
+在要装 shiftnote 的项目里打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
+
+```text
+在这个项目里装上 shiftnote（https://github.com/RealFoye/shiftnote）。
+先读那个仓库里的 docs/AGENT_START.md，按里面的步骤一步步做。
+安装或修改任何东西之前，先按说明问我该问的问题，并告诉我你的方案。
+装完运行 `shiftnote doctor`，告诉我结果是不是 PASS，
+再告诉我改了哪些文件、shiftnote 装在哪、第一件可以试的事是什么。
+```
+
+给 agent 看的安装说明在 [docs/AGENT_START.md](docs/AGENT_START.md)（英文）。想自己动手装，看下面的[快速开始](#快速开始)。
 
 ## 怎么做的
 
@@ -81,7 +97,7 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 把这些文件提交进仓库，参与项目的每个人就都有了这套 hook：
 
 ```bash
-git add AGENTS.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
 ```
 
 提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，等他装好后自然生效。

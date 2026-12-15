@@ -1,8 +1,10 @@
 # shiftnote
 
-**A shared work record for projects that move between coding agents. Claims point to recorded evidence, dead ends without it are flagged, and every entry shows which agent and which model wrote it.**
+**A shared handoff record for projects that move between coding agents such as Claude Code, Codex and Antigravity. Claims point to recorded evidence, dead ends without it are flagged, and every entry shows which agent and which model wrote it.**
 
-[中文说明](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
+
+An unofficial project, not affiliated with Anthropic, OpenAI or Google.
 
 A project now passes between Claude Code, Codex and Antigravity, and between Claude, GPT and Gemini models. Every agent can read the project folder. What none of them can see is what happened in the others' conversations:
 
@@ -12,6 +14,20 @@ A project now passes between Claude Code, Codex and Antigravity, and between Cla
 - **Who did what.** Which agent and which model made a change, agreed to something or rejected it. A human reviewer can't tell.
 
 Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks.
+
+## Install it with your agent
+
+Copy this to Claude Code, Codex, Antigravity or another coding agent, opened in the project you want to set up:
+
+```text
+Set up shiftnote (https://github.com/RealFoye/shiftnote) in this project.
+First read docs/AGENT_START.md in that repository and follow it step by step.
+Before you install or change anything, ask me what it asks you to ask, and tell me your plan.
+When you're done, run `shiftnote doctor`, tell me whether it says PASS,
+and tell me what changed, where shiftnote is installed, and what to try first.
+```
+
+The agent's instructions are in [docs/AGENT_START.md](docs/AGENT_START.md). To install it yourself, see [Quick start](#quick-start).
 
 ## How it works
 
@@ -92,7 +108,7 @@ shiftnote install antigravity   # .agents/hooks.json
 Commit these files, so everyone who works on the project gets the hooks:
 
 ```bash
-git add AGENTS.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
 ```
 
 The committed hooks look for `shiftnote` on PATH, then in the project's `.venv`. A collaborator who hasn't installed shiftnote gets no hook errors; the hooks simply do nothing until it is installed.

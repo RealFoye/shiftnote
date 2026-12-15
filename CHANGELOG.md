@@ -65,4 +65,8 @@ released, so this entry describes everything that exists now.
   - `scripts/clean_install_check.sh` installs the committed tree into a fresh venv and runs the tests and a smoke
     test against the installed package;
   - GitHub Actions runs the tests and lint on every push and pull request.
+- Installing with an agent: both READMEs open with a prompt to paste into a coding agent, and
+  `docs/AGENT_START.md` (linked from `AGENTS.md`) walks it through asking the user first, installing,
+  setting up the project and hooks, and checking the result. `shiftnote doctor` now ends with
+  `Result: PASS` or `Result: FAIL`, so an agent can tell whether the setup works.
 - Python 3.11 or newer, standard library only.

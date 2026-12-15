@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "shiftnote"
 version = "0.2.0"
-description = "A shared work record for projects that move between coding agents: what was tried, decided and ruled out, with evidence, and which agent and model did it."
+description = "Handoff notes for projects that move between coding agents like Claude Code, Codex and Antigravity: what was tried, decided and ruled out, with evidence, and which agent and model did it."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
