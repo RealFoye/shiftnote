@@ -46,6 +46,8 @@ released, so this entry describes everything that exists now.
     `.shiftnote/local/objects`;
   - the "N turns without a handoff update" reminder no longer fires when the handoff was updated every turn but
     the edit was already seen by an earlier hook in the same turn.
+  - a session is no longer credited with commits a merge brings in, with work another agent did while it sat
+    idle, or with commits and entries another session's record already claims.
 
 ### Project
 

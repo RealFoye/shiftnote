@@ -38,7 +38,8 @@ def build_review(
 
     out.append(
         f"{len(records)} session(s), newest first. Handoff entries and commits are credited to the session whose "
-        "hooks first saw them; evidence is recorded by the tool, not written by the agent."
+        "hooks first saw them appear while it was at work, unless another session's record already claims them; "
+        "evidence is recorded by the tool, not written by the agent."
     )
     for record in records:
         start = str(record.get("started_at", ""))[:16].replace("T", " ")

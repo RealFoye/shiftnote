@@ -5,9 +5,11 @@ side by side never overwrite each other. Its public record, ``.shiftnote/session
 with the repo.
 
 Attribution is by observation. ``.shiftnote/local/seen.json`` holds the HANDOFF.md entries and the HEAD
-last seen by any session. Whenever a session's hook (or a shiftnote command it runs) fires, anything new
-since then (handoff entries added or removed, commits made) is credited to that session. Changes that
-happen before a session starts, such as a human editing HANDOFF.md, are credited to no one.
+last seen by any session. Whenever a session's hook (or a shiftnote command it runs) fires, what is new
+since then (handoff entries added or removed, commits made) is credited to that session, if it can be its
+work: it appeared since the session last looked (since a few minutes ago, for a session back from a break),
+and no other session's record already claims it. So commits a merge brings in, work done while the session
+sat idle, and changes made before it started, such as a human editing HANDOFF.md, are credited to no one.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import gitutil, handoff
-from .config import LOCAL_DIR, SESSIONS_DIR
+from .config import HANDOFF_PATH, LOCAL_DIR, SESSIONS_DIR
 from .record import capture
 from .util import load_json, now_iso, sha256, write_json
 
@@ -32,6 +34,8 @@ SEEN = f"{LOCAL_DIR}/seen.json"
 MAX_COMMITS = 50
 # A session untouched for this long is not reused for commands that don't say who runs them.
 STALE_AFTER = timedelta(hours=2)
+# A session back after STALE_AFTER is credited only with what appeared this recently: what it just did.
+RECENT = timedelta(minutes=10)
 
 
 @dataclass
@@ -151,14 +155,67 @@ def current_session(root: Path, ident: Identity | None = None) -> dict:
 # --- attribution by observation ----------------------------------------------------------
 
 
-def _commits(root: Path, start: str | None, head: str | None) -> list[dict]:
+def _commits(root: Path, start: str | None, head: str | None) -> list[tuple[dict, int]]:
+    """Commits in start..head, newest first, each with its committer time (Unix seconds)."""
     if not head or start == head:
         return []
     if start and not gitutil.has_object(root, start):
         return []
     rev = f"{start}..{head}" if start else head
-    out = gitutil.git(root, "log", f"-n{MAX_COMMITS}", "--format=%H%x1f%s", rev)
-    return [dict(zip(("sha", "subject"), line.split("\x1f", 1), strict=False)) for line in out.splitlines() if line]
+    out = gitutil.git(root, "log", f"-n{MAX_COMMITS}", "--format=%H%x1f%ct%x1f%s", rev)
+    commits = []
+    for line in out.splitlines():
+        sha, when, subject = (line.split("\x1f", 2) + ["", ""])[:3]
+        commits.append(({"sha": sha, "subject": subject}, int(when or 0)))
+    return commits
+
+
+def _time(text: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+
+
+def _window_start(st: dict, now: datetime) -> datetime:
+    """Work that appeared after this moment can be this session's."""
+    last = _time(st.get("observed_at") or st.get("touched_at") or st.get("started_at"))
+    if last is None or now - last >= STALE_AFTER:
+        return now - RECENT
+    return last
+
+
+def _claimed_elsewhere(root: Path, st: dict) -> tuple[set[str], set[str], set[str]]:
+    """Commits, added entries and removed entries that other sessions' states or records already claim.
+
+    Records travel with the repo, so a merged branch brings its sessions' claims along.
+    """
+    shas: set[str] = set()
+    added: set[str] = set()
+    removed: set[str] = set()
+    others = [(s.get("commits"), s.get("handoff_added"), s.get("handoff_removed")) for s in all_states(root)
+              if s.get("key") != st.get("key")]  # fmt: skip
+    for r in list_records(root):
+        if r.get("key") != st.get("key"):
+            log = r.get("handoff") or {}
+            others.append((r.get("commits"), log.get("added"), log.get("removed")))
+    for commits, plus, minus in others:
+        shas |= {c.get("sha") for c in commits or [] if isinstance(c, dict)}
+        added |= {handoff.normalize(e) for items in (plus or {}).values() for e in items}
+        removed |= {handoff.normalize(e) for items in (minus or {}).values() for e in items}
+    return shas, added, removed
+
+
+def _unclaimed(changes: dict[str, list[str]], claimed: set[str]) -> dict[str, list[str]]:
+    kept = {key: [e for e in items if handoff.normalize(e) not in claimed] for key, items in changes.items()}
+    return {key: items for key, items in kept.items() if items}
+
+
+def _modified_since(path: Path, moment: datetime) -> bool:
+    try:
+        return path.stat().st_mtime >= int(moment.timestamp())
+    except FileNotFoundError:
+        return True  # deleted just now, as far as anyone can tell
 
 
 def _credit(st: dict, added: dict[str, list[str]], removed: dict[str, list[str]]) -> int:
@@ -188,7 +245,11 @@ def _credit(st: dict, added: dict[str, list[str]], removed: dict[str, list[str]]
 
 
 def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
-    """Credit to this session what changed since any session last looked. Returns the handoff changes."""
+    """Credit to this session what changed since any session last looked and can be its work.
+
+    Returns the number of handoff changes credited.
+    """
+    now = datetime.now(UTC)
     text = handoff.read(root)
     entries = handoff.all_entries(text)
     digest = sha256(text.encode())
@@ -196,14 +257,18 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
     seen = load_json(root / SEEN)
     count = 0
     if seen is not None and attribute:
-        if seen.get("handoff_sha256") != digest:
+        since = _window_start(st, now)
+        claimed, claimed_added, claimed_removed = _claimed_elsewhere(root, st)
+        if seen.get("handoff_sha256") != digest and _modified_since(root / HANDOFF_PATH, since):
             added, removed = handoff.diff_entries(seen.get("entries") or {}, entries)
-            count = _credit(st, added, removed)
+            count = _credit(st, _unclaimed(added, claimed_added), _unclaimed(removed, claimed_removed))
         if head and head != seen.get("head"):
-            known = {c["sha"] for c in st.get("commits", [])}
-            new = [c for c in _commits(root, seen.get("head"), head) if c["sha"] not in known]
+            known = {c["sha"] for c in st.get("commits", [])} | claimed
+            fresh = int(since.timestamp())
+            new = [c for c, when in _commits(root, seen.get("head"), head) if c["sha"] not in known and when >= fresh]
             st["commits"] = new + st.get("commits", [])
     write_json(root / SEEN, {"handoff_sha256": digest, "entries": entries, "head": head})
+    st["observed_at"] = now.isoformat(timespec="seconds")
     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
     if count:
         st["handoff_changed_this_turn"] = True  # the Stop hook may come after another hook already saw it

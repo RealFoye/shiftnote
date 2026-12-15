@@ -28,7 +28,7 @@ What the hooks do automatically:
 - **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious.
 - **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
 - **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them.
-- **Attribution:** whenever an agent's hook fires, the handoff entries and commits that appeared since any session last looked are credited to that session. Agents working side by side don't take each other's credit, and changes made before a session starts (say, by you) are credited to no one. Agents never sign their own work; git commits stay authored by you.
+- **Attribution:** whenever an agent's hook fires, the handoff entries and commits that appeared since any session last looked are credited to that session, as long as they could be its work: they appeared while it was at work, and no other session's record already claims them. Agents working side by side don't take each other's credit. Changes made before a session starts (say, by you), work done while it sat idle, and commits a merge brings in are credited to no one, or stay with the session that made them. Agents never sign their own work; git commits stay authored by you.
 
 ## What the next agent sees
 
