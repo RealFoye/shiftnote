@@ -175,7 +175,19 @@ def test_doctor_reports_what_is_missing_and_what_fires(in_repo, capsys):
 def test_doctor_fails_without_the_protocol_block(in_repo, capsys):
     (in_repo / "AGENTS.md").write_text("# Rules\n")
     assert cli.main(["doctor"]) == 1
-    assert "AGENTS.md lacks the handoff protocol block" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "AGENTS.md lacks the handoff protocol block" in out
+    assert out.rstrip().endswith("Result: FAIL. Fix the [FAIL] lines above, then run `shiftnote doctor` again.")
+
+
+def test_doctor_ends_with_a_verdict_an_agent_can_read(in_repo, capsys, monkeypatch, tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "shiftnote").write_text("#!/bin/sh\n")
+    (bin_dir / "shiftnote").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    assert cli.main(["doctor"]) == 0
+    assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("Result: PASS.")
 
 
 def test_shared_install_replaces_local_claude_hooks_but_keeps_other_settings(in_repo):

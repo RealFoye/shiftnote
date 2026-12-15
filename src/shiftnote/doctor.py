@@ -149,4 +149,8 @@ def render(findings: list[Finding]) -> tuple[str, int]:
     problems = sum(f.level == "fail" for f in findings)
     warnings = sum(f.level == "warn" for f in findings)
     lines += ["", f"{problems} problem(s), {warnings} warning(s)."]
+    if problems:
+        lines.append("Result: FAIL. Fix the [FAIL] lines above, then run `shiftnote doctor` again.")
+    else:
+        lines.append("Result: PASS. [WARN] lines are steps still to take or things to know; shiftnote works meanwhile.")
     return "\n".join(lines) + "\n", 1 if problems else 0
