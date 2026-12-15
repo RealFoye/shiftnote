@@ -81,7 +81,7 @@ hook 自动完成的事：
 需要 Python 3.11+ 和 git，没有其他依赖。
 
 ```bash
-pip install git+https://github.com/RealFoye/shiftnote   # 还没发布到 PyPI
+pipx install shiftnote          # 或者：pip install shiftnote
 cd your-project
 shiftnote init --lang zh        # 生成中文模板
 ```

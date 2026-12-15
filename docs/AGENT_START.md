@@ -42,16 +42,19 @@ git --version
 Install it with whichever of these the user has. The first two put `shiftnote` on the PATH for every project:
 
 ```sh
-pipx install git+https://github.com/RealFoye/shiftnote
-uv tool install git+https://github.com/RealFoye/shiftnote
-python3 -m pip install --user git+https://github.com/RealFoye/shiftnote
+pipx install shiftnote
+uv tool install shiftnote
+python3 -m pip install --user shiftnote
 ```
 
 To keep it inside the project instead, install it into the project's `.venv`:
 
 ```sh
-.venv/bin/pip install git+https://github.com/RealFoye/shiftnote
+.venv/bin/pip install shiftnote
 ```
+
+These install the latest release from PyPI. Only if the user asks for unreleased changes, install from GitHub
+instead: replace `shiftnote` with `git+https://github.com/RealFoye/shiftnote` in the commands above.
 
 The shared hooks look for shiftnote on the PATH first, then in `.venv/bin/shiftnote`.
 
@@ -64,8 +67,8 @@ The shared hooks look for shiftnote on the PATH first, then in `.venv/bin/shiftn
 - **`shiftnote: command not found` after `pip install --user`:** the user-level bin folder isn't on the PATH.
   `python3 -m site --user-base` shows the folder; its `bin` subfolder needs to be on the PATH. Ask the user before
   editing their shell profile.
-- **The clone fails with "Repository not found" or an authentication error:** the user may not have access.
-  Tell them.
+- **`No matching distribution found for shiftnote`:** check the network and that Python is 3.11 or newer. If
+  PyPI can't be reached, install from GitHub as described above.
 
 ## 3. Set up the project
 

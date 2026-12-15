@@ -7,10 +7,14 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-15T10:12:38+00:00",
+  "last_seen_at": "2026-12-15T10:20:25+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "1d3831a85e1867e1b8f7923589922403fa490fdc",
+  "end_commit": "cb518a2eff50605897f6b551c3489b48af4d56a8",
   "commits": [
+    {
+      "sha": "cb518a2eff50605897f6b551c3489b48af4d56a8",
+      "subject": "Prepare the first release: PyPI metadata and a publish workflow"
+    },
     {
       "sha": "1d3831a85e1867e1b8f7923589922403fa490fdc",
       "subject": "Add install instructions for agents, and make the project easier to find"
@@ -205,13 +209,11 @@
         "- 外部 agent 提交 d97b29c 的审查（2026-12-14，17 个文件，自带复核日志 docs/shiftnote-review-2026-12-14.md）。合入后全量 188 个测试、lint、隐私检查都通过。\n  - 它修好了 60527b8 里的一个漏洞：Stop 自己先看到交接变化时，`or` 短路，\"本轮已更新\"的标记没被清掉，下一轮会被误算成也更新过。现在标记每次都会被清掉。\n  - rerun 改成比较两次运行前的代码，不再比较命令跑完后的工作区（以前命令自己生成的文件会被算成代码变了）；按记录的工作目录重跑；命令缺失或被打码时拒绝执行，错误会显示成一行 `shiftnote: ...`。\n  - 安装和迁移 hook 时只删 shiftnote 自己的 handler，同组里别的工具的命令会保留。核对过历史上写出过的三种命令写法都能认出来：`解释器 -m shiftnote hook`、`shiftnote hook`、`sh -c '...exec shiftnote hook'`。\n  - 会话 key 的末段从会话 ID 的前 8 位改成会话 ID 的哈希摘要，避免同一秒启动、前缀相同的 Codex 会话（UUIDv7）撞名。这让 experiments/m2/run.py 按文件名找会话状态的写法失效，已改成按状态里的 session_id 查找，两个方向空跑通过。\n  - 行为变化：简报现在把\"一直失败\"的检查也列进\"需要注意\"，以前只列结果变了的。",
         "- GitHub Actions 第一次运行（run 48927632258，提交 9dee258）：Ubuntu 和 macOS × Python 3.11–3.15，10 项全部通过。平台说明已写进两份 README。",
         "- 2026-12-15 按作者的开源规则补齐公开前缺的两项（作者说\"先补上\"）：\n  - agent 安装：两份 README 开头加了\"交给你的 agent 安装\"的提示词；新写 docs/AGENT_START.md（AGENTS.md 指向它），分步骤写，先问再改，每步写明怎么算成功、失败怎么办；`shiftnote doctor` 最后一行改成 `Result: PASS` / `Result: FAIL`，当作自检用。\n  - 在临时目录里照 AGENT_START 实际走了一遍：从 GitHub 地址装进临时 venv，init 保留了项目原有的 AGENTS.md 内容，check、install、doctor 都和说明一致；PATH 里找不到 shiftnote 时 doctor 报 FAIL 并说明原因。\n  - 搜索：GitHub 简介改成带 Claude Code、Codex、Antigravity 和 handoff 的句子，加了 20 个标签（GitHub 上限），README 开头加了\"非官方项目\"的声明，中英文互链改成\"English | 简体中文\"的格式。仓库仍是私有。\n  - 顺手修了快速开始里 `git add` 漏掉 CLAUDE.md 的问题。",
-        "- 2026-12-15 作者让发布到 PyPI（\"发布吧\"）。做法是可信发布（Trusted Publishing）：推送 `v*` 标签后，.github/workflows/publish.yml 依次核对标签和版本号、跑测试、打包、`twine check`，然后上传 PyPI，并建一个带安装包的 GitHub Release。不存任何令牌。agent 决定，理由：PyPI 推荐这种方式，agent 也不该经手作者的 PyPI 令牌。\n  - 发布前核对过：PyPI 上没有 shiftnote、shift-note、shift_note 这些名字；本地打出的 sdist 和 wheel 都通过 `twine check`，分类名用 trove-classifiers 核对过都合法；wheel 装进新环境能运行。\n  - 源码包里不带 tests：原先带了 test_*.py，却缺 conftest.py，从源码包跑测试会失败（MANIFEST.in 里用了 `prune tests`）。\n  - README.md 里的 4 处相对链接改成 GitHub 完整地址，因为 PyPI 会把 README.md 当项目页面显示。\n  - 还差作者自己做的一步：在 PyPI 上登记 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi），之后才能推标签。"
+        "- 2026-12-15 作者让发布到 PyPI（\"发布吧\"）。做法是可信发布（Trusted Publishing）：推送 `v*` 标签后，.github/workflows/publish.yml 依次核对标签和版本号、跑测试、打包、`twine check`，然后上传 PyPI，并建一个带安装包的 GitHub Release。不存任何令牌。agent 决定，理由：PyPI 推荐这种方式，agent 也不该经手作者的 PyPI 令牌。\n  - 发布前核对过：PyPI 上没有 shiftnote、shift-note、shift_note 这些名字；本地打出的 sdist 和 wheel 都通过 `twine check`，分类名用 trove-classifiers 核对过都合法；wheel 装进新环境能运行。\n  - 源码包里不带 tests：原先带了 test_*.py，却缺 conftest.py，从源码包跑测试会失败（MANIFEST.in 里用了 `prune tests`）。\n  - README.md 里的 4 处相对链接改成 GitHub 完整地址，因为 PyPI 会把 README.md 当项目页面显示。\n  - 作者在 PyPI 上登记了 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi）之后，推了 v0.2.0 标签（打标签的人是作者的 noreply 邮箱）。publish 流程一次跑通（run 49516799513），附带上传了发布证明。核对过：PyPI 上有 0.2.0 的 wheel 和 sdist；全新环境里 `pip install shiftnote` 能装上并运行；GitHub Release v0.2.0 带两个安装包和证明文件。之后把 README 和 AGENT_START 里的安装命令从 GitHub 地址换成了 PyPI。"
       ],
       "next": [
         "- Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。",
-        "- M2 后续（都要花额度，先问作者）：\n  - 长会话里的收工提醒，两轮试点都没触发过；\n  - \"决策\"\"发现\"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；\n  - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。",
-        "- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]；合并 main 之后在 b0ea9f1 上三个版本重跑 [ev-db088f] [ev-f7fa5c] [ev-56e835]），3.11、3.15 和 Linux 都还没跑过。",
-        "- 修 shiftnote 合并后的归属：提交可以只算第一父链（`--first-parent`），或者跳过已经记在别的会话名下的提交；交接条目要排除合并进来那一边带来的增删。修好后，再决定要不要重新生成本会话那份记错的会话记录（要作者同意，因为要改 `.shiftnote/`）。"
+        "- M2 后续（都要花额度，先问作者）：\n  - 长会话里的收工提醒，两轮试点都没触发过；\n  - \"决策\"\"发现\"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；\n  - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。"
       ],
       "decisions": [
         "- 2026-12-10 第一轮试用的改动按来源分开提交：Codex 的 `review --agent`（a59415a）、Antigravity 的 README 说明（09ce2cb）、Claude Code 的修复（f347f59），最后单独提交记录（52d1e10）。用户同意这样分。",
@@ -241,7 +243,7 @@
         "- 现在就公开仓库。agent 建议暂缓，用户同意。理由：现在的 hook 是本机专用配置，别人克隆下来用不了；README 里\"比普通交接文档好\"这个说法还没有数据支撑。"
       ],
       "blockers": [
-        "- 仓库目前是私有的。对照实验已经做完，结果写进了 README。作者全局规则要求的四项推送前检查已经加上（见决策），CI 要等推送后才第一次运行（见下一步）。"
+        "- 没有卡点。2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。"
       ],
       "proposals": [
         "- 建议把 `scripts/` 加进 lint 检查：`.shiftnote/config.toml` 和 AGENTS.md 里的 lint 命令只查 `src tests`，新加的 scripts/check_privacy.py 不在其中（这次手动跑过 ruff，没有问题）。改检查项归作者，所以没改。"
@@ -251,7 +253,8 @@
       "next": [
         "- 在真实的 Claude Code、Codex、Antigravity 里各跑一次完整交接。三家的 hook 只按官方文档用模拟输入测过，真实 payload 可能有出入，尤其是：Codex 的 PostToolUse 输出里怎么写退出码；Antigravity 的 Stop 字段。",
         "- 用本仓库自己吃自己的狗粮：作者用哪个 agent 开发，就给它装上 hook（`shiftnote install claude-code --local` 等）。",
-        "- M2 对照实验：对照组是\"普通 HANDOFF.md 加一句先跑测试\"，实验组是 shiftnote；跑 10–20 条跨 agent 的交接链。指标：说法失实率、无证据说法的比例、B 误信的次数、重复踩坑的次数、完成率和花费。结果不管好坏都写进 README。"
+        "- M2 对照实验：对照组是\"普通 HANDOFF.md 加一句先跑测试\"，实验组是 shiftnote；跑 10–20 条跨 agent 的交接链。指标：说法失实率、无证据说法的比例、B 误信的次数、重复踩坑的次数、完成率和花费。结果不管好坏都写进 README。",
+        "- 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。"
       ],
       "blockers": [
         "- 还没推到 GitHub（RealFoye/shiftnote），等作者决定。"
@@ -262,5 +265,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-15T10:12:38+00:00"
+  "saved_at": "2026-12-15T10:20:25+00:00"
 }

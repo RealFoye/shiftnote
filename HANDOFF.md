@@ -7,7 +7,7 @@
 
 ## 当前卡点
 
-- 仓库目前是私有的。对照实验已经做完，结果写进了 README。作者全局规则要求的四项推送前检查已经加上（见决策），CI 要等推送后才第一次运行（见下一步）。
+- 没有卡点。2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。
 
 ## 下一步
 
@@ -16,9 +16,6 @@
   - 长会话里的收工提醒，两轮试点都没触发过；
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
-- 推送后看 GitHub Actions 第一次的结果（ubuntu-latest、macos-latest × Python 3.11–3.15），把通过的平台补进两份 README 的“开发”一节。本机只在 macOS 上跑过 3.12、3.13、3.14 的干净安装检查 [ev-97bc40] [ev-fb5e33] [ev-923f1d]（ea2fa7a 上又用 3.12 跑了一遍 [ev-db090d]；合并 main 之后在 b0ea9f1 上三个版本重跑 [ev-db088f] [ev-f7fa5c] [ev-56e835]），3.11、3.15 和 Linux 都还没跑过。
-- 修 shiftnote 合并后的归属：提交可以只算第一父链（`--first-parent`），或者跳过已经记在别的会话名下的提交；交接条目要排除合并进来那一边带来的增删。修好后，再决定要不要重新生成本会话那份记错的会话记录（要作者同意，因为要改 `.shiftnote/`）。
-- 发布：推到 GitHub（RealFoye/shiftnote），再发 PyPI。
 
 ## 决策
 
@@ -157,7 +154,7 @@
   - 发布前核对过：PyPI 上没有 shiftnote、shift-note、shift_note 这些名字；本地打出的 sdist 和 wheel 都通过 `twine check`，分类名用 trove-classifiers 核对过都合法；wheel 装进新环境能运行。
   - 源码包里不带 tests：原先带了 test_*.py，却缺 conftest.py，从源码包跑测试会失败（MANIFEST.in 里用了 `prune tests`）。
   - README.md 里的 4 处相对链接改成 GitHub 完整地址，因为 PyPI 会把 README.md 当项目页面显示。
-  - 还差作者自己做的一步：在 PyPI 上登记 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi），之后才能推标签。
+  - 作者在 PyPI 上登记了 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi）之后，推了 v0.2.0 标签（打标签的人是作者的 noreply 邮箱）。publish 流程一次跑通（run 49516799513），附带上传了发布证明。核对过：PyPI 上有 0.2.0 的 wheel 和 sdist；全新环境里 `pip install shiftnote` 能装上并运行；GitHub Release v0.2.0 带两个安装包和证明文件。之后把 README 和 AGENT_START 里的安装命令从 GitHub 地址换成了 PyPI。
 
 ## 目标修改提议
 

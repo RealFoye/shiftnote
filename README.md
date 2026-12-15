@@ -92,7 +92,7 @@ The brief also flags these:
 Requires Python 3.11+ and git. No other dependencies.
 
 ```bash
-pip install git+https://github.com/RealFoye/shiftnote   # PyPI release pending
+pipx install shiftnote          # or: pip install shiftnote
 cd your-project
 shiftnote init                  # --lang zh for Chinese templates
 ```
