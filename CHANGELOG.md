@@ -2,6 +2,11 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Pushes run CI on Ubuntu only. Even two macOS jobs were cancelled for lack of a runner, failing the run; macOS
+  CI is now the `test-macos` workflow, started by hand.
+
 ## 0.3.0 (2026-12-18)
 
 Install once for all projects, and less waiting.
