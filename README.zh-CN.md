@@ -94,7 +94,7 @@ shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文�
 - 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
 - 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
 
-这些文件夹以外的项目一律不碰，`exclude` 里列出的文件夹也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。撤销：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
+这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。撤销：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
 
 ### 只装一个项目，参与项目的人都能用
 
@@ -147,7 +147,7 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
 | `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 在这个项目里安装 hook（`--local`：只给本机用，不提交） |
-| `shiftnote install --global --folder 目录 [--lang zh] [--no-create]` | 在各家 agent 的用户设置里装一次 hook，对目录里的所有项目生效。`--remove` 撤销 |
+| `shiftnote install --global --folder 目录 [--exclude 目录] [--lang zh] [--no-create]` | 在各家 agent 的用户设置里装一次 hook，对目录里的所有项目生效。`--remove` 撤销 |
 | `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发。在项目以外运行时检查全局 hook |
 | `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |

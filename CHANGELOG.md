@@ -12,7 +12,8 @@ Install once for all projects, and less waiting.
   settings (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, keeping a backup of
   each) and the user's choices into `~/.config/shiftnote/config.toml`. `--remove` undoes it.
 - Global hooks act only on git projects inside the named folders. Outside them they do nothing, so a repository
-  someone else wrote never gets its checks run just because an agent opened it. Folders can be excluded.
+  someone else wrote never gets its checks run just because an agent opened it. `--exclude DIR` skips projects
+  inside those folders.
 - A project there gets its record the first time an agent session starts in it. The brief says so, and the test
   command shiftnote guesses (now also `swift test`, and the project's own `.venv` for Python) runs when work is
   committed, not at every session start.

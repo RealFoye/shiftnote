@@ -23,9 +23,11 @@ Don't install or change anything yet. Ask the user:
    a team.
 2. **Which agents do they use?** Claude Code, Codex, Antigravity, or several.
 3. **For all projects: which folders hold their projects?** For example `~/Projects` or `~/Desktop`. The global
-   hooks act only on git projects inside these folders, and leave everything else alone. Point out that a
-   repository cloned into these folders gets a record too, and its configured checks are run; folders to skip
-   can be excluded.
+   hooks act only on git projects inside these folders, and leave everything else alone. List the git projects
+   already in them (`find <folder> -maxdepth 3 -name .git`) and point out that each would get a record the first
+   time a session starts there, which the agent then commits with the project. Ask which to skip: typically
+   clones of other people's repositories, work or client repositories, and anything synced elsewhere (an
+   Overleaf project, say).
 4. **For all projects: should new projects get a record automatically?** The default is yes: the first session in
    a project creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. With no, only projects
    that already have a record are followed.
@@ -78,8 +80,9 @@ on PyPI is older: install from GitHub instead, replacing `shiftnote` with
 shiftnote install --global --folder <folder> --lang en
 ```
 
-Repeat `--folder` for each folder the user named. Use `--lang zh` for Chinese templates, and `--no-create` if the
-user doesn't want records created automatically. To install for only some agents, name one:
+Repeat `--folder` for each folder the user named, and `--exclude` for each project or folder to skip. Use
+`--lang zh` for Chinese templates, and `--no-create` if the user doesn't want records created automatically.
+Running it again later adds folders and exclusions to the ones already set. To install for only some agents, name one:
 `shiftnote install --global codex`.
 
 It writes:

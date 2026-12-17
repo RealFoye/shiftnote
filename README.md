@@ -105,7 +105,7 @@ This writes hooks into each agent's user settings (`~/.claude/settings.json`, `~
 - Every session gets the brief, its commands are recorded, and its stops are handled. Nothing to install per project.
 - A session opened in a folder above a project, say one holding several projects and your notes, gets that project's brief and is followed into the project it works in.
 
-Projects outside those folders are left alone, and so are folders listed under `exclude`: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. To undo: `shiftnote install --global --remove`. Global hooks need shiftnote 0.3.0 or later on PATH.
+Projects outside those folders are left alone, and so are those inside a folder you skip with `--exclude DIR`, such as clones of other people's repositories: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. To undo: `shiftnote install --global --remove`. Global hooks need shiftnote 0.3.0 or later on PATH.
 
 ### One project, for everyone who works on it
 
@@ -158,7 +158,7 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
 | `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks in this project (`--local`: this machine only, not for committing) |
-| `shiftnote install --global --folder DIR [--lang zh] [--no-create]` | Install hooks once, in each agent's user settings, for every project inside DIR. `--remove` undoes it |
+| `shiftnote install --global --folder DIR [--exclude DIR] [--lang zh] [--no-create]` | Install hooks once, in each agent's user settings, for every project inside DIR. `--remove` undoes it |
 | `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here. Outside a project: the global hooks |
 | `shiftnote check` | Run every configured check once, including brief-only checks, and verify the goal lock if on. Non-zero exit on problems, for CI. |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |

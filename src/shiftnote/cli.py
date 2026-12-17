@@ -109,6 +109,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="install once in each agent's user settings; acts on projects inside --folder")  # fmt: skip
     p.add_argument("--folder", action="append", default=[], metavar="DIR",
                    help="with --global: follow projects inside this folder (repeatable; default: as set)")  # fmt: skip
+    p.add_argument("--exclude", action="append", default=[], metavar="DIR",
+                   help="with --global: leave projects inside this folder alone (repeatable)")  # fmt: skip
     p.add_argument("--lang", choices=["en", "zh"], help="with --global: language of new records' templates")
     p.add_argument("--no-create", action="store_true",
                    help="with --global: don't create records in new projects, only follow existing ones")  # fmt: skip
@@ -300,7 +302,7 @@ def cmd_install_global(args: argparse.Namespace) -> int:
         if args.remove:
             lines = uninstall_global(agents)
         else:
-            lines = install_global(agents, folders=args.folder, lang=args.lang,
+            lines = install_global(agents, folders=args.folder, exclude=args.exclude, lang=args.lang,
                                    create=False if args.no_create else None)  # fmt: skip
     except (ValueError, OSError) as exc:
         print(f"shiftnote: {exc}", file=sys.stderr)
@@ -316,8 +318,8 @@ def main(argv: list[str] | None = None) -> int:
         return hooks.main(args.agent, args.event)
     if args.command == "install" and args.global_:
         return cmd_install_global(args)
-    if args.command == "install" and (args.folder or args.lang or args.no_create or args.remove):
-        print("shiftnote: --folder, --lang, --no-create and --remove go with --global", file=sys.stderr)
+    if args.command == "install" and (args.folder or args.exclude or args.lang or args.no_create or args.remove):
+        print("shiftnote: --folder, --exclude, --lang, --no-create and --remove go with --global", file=sys.stderr)
         return 2
     if args.command == "install" and not args.target:
         print("shiftnote: name what to install (claude-code, codex, antigravity, git-hook), or use --global",

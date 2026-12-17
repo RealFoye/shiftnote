@@ -319,14 +319,22 @@ def _remove_global(agent: str, path: Path) -> bool:
 
 
 def install_global(
-    agents: list[str], *, folders: list[str], lang: str | None = None, create: bool | None = None
+    agents: list[str],
+    *,
+    folders: list[str],
+    exclude: list[str] = (),
+    lang: str | None = None,
+    create: bool | None = None,
 ) -> list[str]:
-    """Hooks for every project inside ``folders``, in each agent's user settings. Changes nothing else."""
+    """Hooks for every project inside ``folders`` but not in ``exclude``, in each agent's user settings.
+
+    Folders and exclusions given again are kept; changes nothing else.
+    """
     files = global_files()
     old = load_user_config()
     if old is not None and old.problems:
         raise ValueError(f"{config_path()}: {'; '.join(old.problems)}; fix it first, nothing was changed")
-    chosen = tuple(Path(os.path.expanduser(f)).resolve() for f in folders) or (old.folders if old else ())
+    chosen = _paths(folders) or (old.folders if old else ())
     if not chosen:
         raise ValueError("name the folders whose projects shiftnote should follow, e.g. --folder ~/Projects")
     missing = [str(f) for f in chosen if not f.is_dir()]
@@ -336,11 +344,13 @@ def install_global(
         _load(files[agent], _shown(files[agent]))
     cfg = UserConfig(
         folders=chosen,
-        exclude=old.exclude if old else (),
+        exclude=tuple(dict.fromkeys((old.exclude if old else ()) + _paths(exclude))),
         create=create if create is not None else (old.create if old else True),
         lang=lang or (old.lang if old else "en"),
     )
     done = [f"wrote {_shown(write_user_config(cfg))}: shiftnote follows projects in {', '.join(map(str, chosen))}"]
+    if cfg.exclude:
+        done.append(f"left alone: {', '.join(map(str, cfg.exclude))}")
     if cfg.create:
         done.append("git projects there get a handoff record the first time an agent session starts in them")
     for agent in agents:
@@ -355,6 +365,10 @@ def install_global(
                     "or pip --user and make sure that folder is on PATH.")  # fmt: skip
     done.append("start new agent sessions to load the hooks; sessions already open keep their old settings")
     return done
+
+
+def _paths(names) -> tuple[Path, ...]:
+    return tuple(Path(os.path.expanduser(n)).resolve() for n in names)
 
 
 def uninstall_global(agents: list[str]) -> list[str]:

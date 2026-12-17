@@ -253,6 +253,11 @@ def test_global_hooks_need_the_users_folders(repo, tmp_path):
     assert not (repo / ".shiftnote/local/payloads").exists()
     install_global(["claude-code"], folders=[str(tmp_path)])
     assert context(claude(repo, "session-start", scope="global")).startswith("# shiftnote brief")
+    lines = install_global(["claude-code"], folders=[], exclude=[str(repo)])  # keeps the folders, adds a skip
+    assert f"left alone: {repo.resolve()}" in lines
+    assert claude(repo, "session-start", scope="global") is None
+    user = load_user_config()
+    assert user.folders == (tmp_path.resolve(),) and user.exclude == (repo.resolve(),)
 
 
 def test_a_new_project_gets_a_record_when_a_session_starts(tmp_path):
