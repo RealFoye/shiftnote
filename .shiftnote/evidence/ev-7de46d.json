@@ -1,0 +1,26 @@
+{
+  "id": "ev-7de46d",
+  "command": "sh -c '.venv/bin/ruff check src tests scripts && .venv/bin/ruff format --check src tests && .venv/bin/python -m pytest -q'",
+  "exit_code": 0,
+  "output_tail": "All checks passed!\n30 files already formatted\n........................................................................ [ 34%]\n........................................................................ [ 68%]\n...................................................................      [100%]\n211 passed in 42.57s",
+  "recorded_at": "2026-12-17T17:17:24+00:00",
+  "commit": "c84494d1bad3da32bee27a690ed15aee175572c8",
+  "tree": "e90a9bf89723bb16ce3b438a8e506402bd0e65a8",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261217-162214-claude-code-8218dba905d2",
+  "source": "shiftnote run",
+  "duration": 42.72,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-7de46d.patch",
+  "changed_files": [
+    "CHANGELOG.md",
+    "README.md",
+    "README.zh-CN.md",
+    "docs/AGENT_START.md",
+    "src/shiftnote/cli.py",
+    "src/shiftnote/install.py",
+    "tests/test_global.py"
+  ]
+}
