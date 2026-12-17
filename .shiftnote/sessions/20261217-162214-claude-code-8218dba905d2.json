@@ -7,10 +7,18 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-17T16:22:14.059+00:00",
-  "last_seen_at": "2026-12-17T17:53:28+00:00",
+  "last_seen_at": "2026-12-17T17:57:18+00:00",
   "start_commit": "aa687864e19dedce446937963ae835702bf00c95",
-  "end_commit": "ac3696779ed421d338f4681b82915baa756b7c08",
+  "end_commit": "3889d531fd0e79179496bd494c9efe0bad0f809d",
   "commits": [
+    {
+      "sha": "3889d531fd0e79179496bd494c9efe0bad0f809d",
+      "subject": "Run push CI on Ubuntu only, and macOS by hand"
+    },
+    {
+      "sha": "f658806463fd0d9acf790e6cdaa844508388ea6b",
+      "subject": "Record the 0.3.0 release and the global install in the handoff"
+    },
     {
       "sha": "ac3696779ed421d338f4681b82915baa756b7c08",
       "subject": "Release 0.3.0, and run fewer macOS CI jobs"
@@ -40,8 +48,8 @@
         "- 2026-12-18 全局 hook 只认 PATH 上的 shiftnote，不回退到项目的 `.venv/bin/shiftnote`；自动建记录时猜出的检查设成 `when = [\"save\"]`；在上层文件夹里不自动建记录。agent 决定。理由：全局 hook 对作者打开的每个仓库都生效，回退到 `.venv` 或开工就跑检查，等于克隆一个别人的仓库就会执行它的代码；上层文件夹里分不清哪个子文件夹是作者的项目。",
         "- 2026-12-18 项目 hook 和全局 hook 同时装时，用 `.shiftnote/local/events/` 里的标记去重（同一 agent、事件、输入，30 秒内另一种 hook 已经处理过就跳过），不删项目里的 hook。agent 决定。理由：项目 hook 是提交给协作者的；Codex 文档写明同一事件在多个文件里注册会各执行一次。",
         "- 2026-12-18 给 `install --global` 加了 `--exclude`。agent 决定。理由：作者桌面上有 25 个 git 项目，其中有克隆来的别人的仓库、工作仓库和同步到 Overleaf 的论文；自动建记录会在这些仓库里加文件，agent 还会跟着提交，所以装之前要让作者能方便地跳过它们。AGENT_START 也改成先列出已有的项目、问作者跳过哪些。全量 [ev-7de46d]。",
-        "- 2026-12-18 CI 的 macOS 只跑 Python 3.11 和 3.15，Ubuntu 照旧跑 5 个版本。agent 决定，起因是作者问\"为什么 GitHub 老是发邮件说 failed\"。理由：连续三次失败都是 GitHub 没有空闲的 macOS 机器、任务被取消，跑了的任务全部通过；少排几个 macOS 任务，被取消的机会小一些，但不能保证不再发生。",
-        "- 2026-12-18 发布 0.3.0 并装到作者电脑上，范围 ~/Desktop、中文模板，跳过作者确认的 8 个项目（别人的仓库、工作仓库、同步到 Overleaf 的论文、两个备份）。用户拍板（\"发布并安装\"）。"
+        "- 2026-12-18 发布 0.3.0 并装到作者电脑上，范围 ~/Desktop、中文模板，跳过作者确认的 8 个项目（别人的仓库、工作仓库、同步到 Overleaf 的论文、两个备份）。用户拍板（\"发布并安装\"）。",
+        "- 2026-12-18 推送时的 CI 只跑 Ubuntu（Python 3.11–3.15）；macOS 改成手动启动的 `test-macos` 流程，发布前另在本机 macOS 上跑干净安装检查。agent 决定，起因是作者问\"为什么 GitHub 老是发邮件说 failed\"。理由：连续几次失败都是 GitHub 没有空闲的 macOS 机器、任务被取消，跑了的任务全部通过。先试过只留 2 个 macOS 任务，结果两个都还是被取消（run 50116044595），所以干脆不在推送时跑 macOS。"
       ],
       "rejected": [
         "- 迁移时自动删掉项目里已提交的 hook，只留全局的。agent 最初提议，自己否决。理由：会删掉协作者靠的配置；改用去重。",
@@ -80,5 +88,5 @@
     "tests": "pass",
     "lint": "pass"
   },
-  "saved_at": "2026-12-17T17:53:28+00:00"
+  "saved_at": "2026-12-17T17:57:18+00:00"
 }
