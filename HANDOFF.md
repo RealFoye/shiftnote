@@ -7,14 +7,13 @@
 
 ## 当前卡点
 
-- 0.3.0 的改动（全局 hook、提速、被打断提示）只用录下来的 hook 输入测过，还没装到作者电脑上，也没在三家真实应用里跑过。装全局 hook 要改作者的 `~/.claude`、`~/.codex`、`~/.gemini` 配置，要先问作者。
+- 0.3.0（全局 hook、提速、被打断提示）已发布并装到作者电脑上，但还没在三家真实应用的新会话里跑过，只用录下来的 hook 输入测过。
 - 2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。
 
 ## 下一步
 
-- 作者同意后在本机装全局 hook：用仓库代码升级 `~/.local` 里的 shiftnote（PyPI 上还是 0.2.0），`shiftnote install --global --folder ~/Desktop --lang zh`，作者在 Codex 里 `/hooks` 确认一次。然后开新会话实测三件事：在上面那个项目的上层文件夹里开的会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。
+- 在新会话里实测三件事（作者在 Codex 里先用 `/hooks` 确认一次新 hook）：在已有记录的项目的上层文件夹里开会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。另外看第一次在没有记录的桌面项目里开会话时，自动建记录是否顺利、agent 有没有告诉作者。
 - 可以考虑：`shiftnote save` 把本机命令转成仓库证据之前，先扫一遍家目录路径和邮箱并提醒（这次是靠测试里的隐私检查才发现）。
-- 发布 0.3.0 到 PyPI（推 `v0.3.0` 标签，先问作者）。CHANGELOG 里 0.3.0 现在标的是 unreleased。
 - 全局 hook 会不会和作者已有的 Orca 等 hook 互相影响，要在真实应用里看一次（测试里保留了别的工具的 hook）。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
 - M2 后续（都要花额度，先问作者）：
@@ -66,6 +65,8 @@
 - 2026-12-18 全局 hook 只认 PATH 上的 shiftnote，不回退到项目的 `.venv/bin/shiftnote`；自动建记录时猜出的检查设成 `when = ["save"]`；在上层文件夹里不自动建记录。agent 决定。理由：全局 hook 对作者打开的每个仓库都生效，回退到 `.venv` 或开工就跑检查，等于克隆一个别人的仓库就会执行它的代码；上层文件夹里分不清哪个子文件夹是作者的项目。
 - 2026-12-18 给 `install --global` 加了 `--exclude`。agent 决定。理由：作者桌面上有 25 个 git 项目，其中有克隆来的别人的仓库、工作仓库和同步到 Overleaf 的论文；自动建记录会在这些仓库里加文件，agent 还会跟着提交，所以装之前要让作者能方便地跳过它们。AGENT_START 也改成先列出已有的项目、问作者跳过哪些。全量 [ev-7de46d]。
 - 2026-12-18 项目 hook 和全局 hook 同时装时，用 `.shiftnote/local/events/` 里的标记去重（同一 agent、事件、输入，30 秒内另一种 hook 已经处理过就跳过），不删项目里的 hook。agent 决定。理由：项目 hook 是提交给协作者的；Codex 文档写明同一事件在多个文件里注册会各执行一次。
+- 2026-12-18 CI 的 macOS 只跑 Python 3.11 和 3.15，Ubuntu 照旧跑 5 个版本。agent 决定，起因是作者问"为什么 GitHub 老是发邮件说 failed"。理由：连续三次失败都是 GitHub 没有空闲的 macOS 机器、任务被取消，跑了的任务全部通过；少排几个 macOS 任务，被取消的机会小一些，但不能保证不再发生。
+- 2026-12-18 发布 0.3.0 并装到作者电脑上，范围 ~/Desktop、中文模板，跳过作者确认的 8 个项目（别人的仓库、工作仓库、同步到 Overleaf 的论文、两个备份）。用户拍板（"发布并安装"）。
 
 ## 否决的方案
 
@@ -174,6 +175,8 @@
   - 作者在 PyPI 上登记了 pending publisher（项目 shiftnote，仓库 RealFoye/shiftnote，workflow publish.yml，environment pypi）之后，推了 v0.2.0 标签（打标签的人是作者的 noreply 邮箱）。publish 流程一次跑通（run 49516799513），附带上传了发布证明。核对过：PyPI 上有 0.2.0 的 wheel 和 sdist；全新环境里 `pip install shiftnote` 能装上并运行；GitHub Release v0.2.0 带两个安装包和证明文件。之后把 README 和 AGENT_START 里的安装命令从 GitHub 地址换成了 PyPI。
 - 2026-12-17 作者在另一个项目里要一直提醒 agent 用 shiftnote，原因查清了：那两天的 13 个 Codex 会话都开在项目的上层文件夹（不是 git 仓库，里面放着几个项目和交接文档），hook 和 AGENTS.md 都在项目里，所以都没生效：项目里没有 hook 记下的命令，也没有 Codex 的 hook 记录；那几个会话的记录是 agent 照交接提示手动跑 `shiftnote brief --agent codex` 留下的。开在项目里的会话能自动拿到简报。全局 hook 的上层文件夹支持就是为这个场景做的。这次排查的输出有作者的本机路径和那个项目的内容，没有作为证据放进仓库。
 - 2026-12-18 在临时 HOME 里走了一遍全局安装：install、doctor（PASS）、真实 hook 命令开会话后自动建记录、项目里的 doctor 显示"covered by your global hooks"。临时目录已删。
+- 2026-12-18 0.3.0 发布：推 v0.3.0 标签后 publish 流程一次跑通（run 50118376312），PyPI 上有 wheel 和 sdist，全新环境 `pip install shiftnote==0.3.0` 能装能用，GitHub Release v0.3.0 带安装包和发布证明。发布前在本机 Python 3.12、3.13、3.14 上各跑了一次干净安装检查。
+- 2026-12-18 本机安装：`~/.local` 里的 shiftnote（anaconda 的 Python，pip --user）从 PyPI 升级到 0.3.0；`shiftnote install --global` 写了三家的用户 hook，原来的 hook（Orca 等）和其他设置都没变，每个文件旁边有 `.shiftnote-backup`。在被跳过的项目里和桌面以外的文件夹里跑真实的全局 hook 命令，没有输出、没有建任何文件；doctor 在家目录、本项目和另一个已有记录的项目里都是 PASS。三家实际跑 agent 的进程，PATH 里都有 `~/.local/bin`（Antigravity 的主窗口进程没有，但 agent 跑在它的 language server 里，那里有），所以全局 hook 找得到 shiftnote。
 
 ## 目标修改提议
 

@@ -1,17 +1,17 @@
 {
   "version": 1,
-  "saved_at": "2026-12-17T17:18:08+00:00",
+  "saved_at": "2026-12-17T17:53:28+00:00",
   "session": "20261217-162214-claude-code-8218dba905d2",
-  "commit": "c896061360220394cb11e075f6a8fe7b73c87f3e",
-  "tree": "01299d527cfa4a7048897b1c7fe93a6d3f43f863",
+  "commit": "ac3696779ed421d338f4681b82915baa756b7c08",
+  "tree": "25d77084a1d8ea8d153ea4621246054449a05125",
   "dirty": false,
-  "handoff_sha256": "sha256:3f26c327945d84e2950d516f22cd77401942b6d178fb2ab2746218bea24cd8ea",
+  "handoff_sha256": "sha256:fb4e86b5f075d8464fa2b2717562286bb85f22f69b772e1e96414ac2200930b5",
   "checks": {
     "tests": {
       "run": ".venv/bin/python -m pytest -q",
       "status": "pass",
       "exit_code": 0,
-      "duration": 37.65
+      "duration": 48.46
     },
     "lint": {
       "run": ".venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
