@@ -1,0 +1,16 @@
+{
+  "id": "ev-35dde0",
+  "command": ".venv/bin/python -I /private/tmp/claude-501/s/689073841157/scratchpad/perf/time_hooks.py aa68786 016c9b0",
+  "exit_code": 0,
+  "output_tail": "before  turn ends after an uncommitted doc edit   41.37s\nbefore  session resumes, code unchanged           43.35s\nbefore  session continues after compaction        39.97s\nafter   turn ends after an uncommitted doc edit    0.19s\nafter   session resumes, code unchanged            0.31s\nafter   session continues after compaction         0.25s",
+  "recorded_at": "2026-12-17T17:02:46+00:00",
+  "commit": "016c9b0855c791426ed44f5656c758b163c4febd",
+  "tree": "d9e4d6236c6317db321159c1613301fd52e2798e",
+  "agent": "claude-code",
+  "model": "claude-opus-5-5",
+  "session": "20261217-162214-claude-code-8218dba905d2",
+  "source": "shiftnote run",
+  "duration": 290.23,
+  "cwd": ".",
+  "dirty": false
+}

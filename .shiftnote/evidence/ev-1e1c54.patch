@@ -1,0 +1,2400 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+index 1e00f84..5935187 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -56,6 +56,17 @@
+           }
+         ]
+       }
++    ],
++    "StopFailure": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote hook claude-code stop-failure; elif [ -x .venv/bin/shiftnote ]; then exec .venv/bin/shiftnote hook claude-code stop-failure; fi'",
++            "timeout": 60
++          }
++        ]
++      }
+     ]
+   }
+ }
+diff --git a/AGENTS.md b/AGENTS.md
+index dc02246..02eadf7 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,7 +1,7 @@
+ # AGENTS.md
+ 
+-**Installing shiftnote into another project?** Follow [docs/AGENT_START.md](docs/AGENT_START.md). This file holds
+-the rules for developing shiftnote itself. 要把 shiftnote 装到别的项目里，照 docs/AGENT_START.md 做；本文件是开发 shiftnote 本身的规则。
++**Installing shiftnote, for all your projects or one?** Follow [docs/AGENT_START.md](docs/AGENT_START.md). This file holds
++the rules for developing shiftnote itself. 要安装 shiftnote（所有项目或单个项目），照 docs/AGENT_START.md 做；本文件是开发 shiftnote 本身的规则。
+ 
+ shiftnote 的开发规则，所有 agent 和人都按这里来。
+ 
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0427be7..6c648da 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,43 @@
+ 
+ All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
+ 
++## 0.3.0 (unreleased)
++
++Install once for all projects, and less waiting.
++
++### Install once, for every project
++
++- `shiftnote install --global --folder DIR [--lang zh] [--no-create]` writes hooks into each agent's user
++  settings (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, keeping a backup of
++  each) and the user's choices into `~/.config/shiftnote/config.toml`. `--remove` undoes it.
++- Global hooks act only on git projects inside the named folders. Outside them they do nothing, so a repository
++  someone else wrote never gets its checks run just because an agent opened it. Folders can be excluded.
++- A project there gets its record the first time an agent session starts in it. The brief says so, and the test
++  command shiftnote guesses (now also `swift test`, and the project's own `.venv` for Python) runs when work is
++  committed, not at every session start.
++- A session opened in a folder above a project (one holding several projects and notes, say) gets that project's
++  brief, and its edits, commands and stops are handled in the project they touch.
++- With project hooks and global hooks both installed, each event is handled once.
++- `shiftnote doctor` reports the global hooks, and works outside a project.
++
++### Less waiting
++
++- The checks run at the end of a turn only when work was committed. Before, any uncommitted edit made the Stop
++  hook run the whole test suite at the end of the turn (about 40 seconds on this repository), for a result the
++  next session re-runs anyway. Committing exactly the code that was already checked doesn't run them again, nor
++  does a commit of `HANDOFF.md` alone. `shiftnote save --if-needed` follows the same rule.
++- A session that resumes with the code as it left it, or carries on after its context was compacted, gets its
++  brief without re-running the checks. A new session, or a resumed one whose code someone else changed,
++  still re-runs them.
++
++### Sessions cut off mid-work
++
++- Claude Code's `StopFailure` hook (a turn ended on an API error such as a usage limit) and Antigravity stops with
++  an error reason mark the session as cut off. The next session's brief says its last steps may be missing from
++  `HANDOFF.md` and lists the commands it ran after its last handoff update. A session that just stopped mid-turn
++  (Codex has no such event) is flagged the same way.
++- Project hooks for Claude Code now include `StopFailure`. Run `shiftnote install claude-code` again to add it.
++
+ ## 0.2.0 (2026-12-15)
+ 
+ The first release, and the first on PyPI. No earlier version was released, so this entry describes everything
+diff --git a/README.md b/README.md
+index 6c9328d..4877ece 100644
+--- a/README.md
++++ b/README.md
+@@ -13,14 +13,14 @@ A project now passes between Claude Code, Codex and Antigravity, and between Cla
+ - **Whether a claim holds.** "Tried bcrypt, too slow": is that true? On what code?
+ - **Who did what.** Which agent and which model made a change, agreed to something or rejected it. A human reviewer can't tell.
+ 
+-Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks.
++Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks. Install it once on your computer and every project in the folders you name is covered: no setup per project, nothing to tell the agent.
+ 
+ ## Install it with your agent
+ 
+-Copy this to Claude Code, Codex, Antigravity or another coding agent, opened in the project you want to set up:
++Copy this to Claude Code, Codex, Antigravity or another coding agent:
+ 
+ ```text
+-Set up shiftnote (https://github.com/RealFoye/shiftnote) in this project.
++Set up shiftnote (https://github.com/RealFoye/shiftnote) on this computer.
+ First read docs/AGENT_START.md in that repository and follow it step by step.
+ Before you install or change anything, ask me what it asks you to ask, and tell me your plan.
+ When you're done, run `shiftnote doctor`, tell me whether it says PASS,
+@@ -41,9 +41,10 @@ The agent's instructions are in [docs/AGENT_START.md](https://github.com/RealFoy
+ 
+ What the hooks do automatically:
+ 
+-- **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious.
++- **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious. A session that resumes with the code as it left it, or carries on after its context was compacted, skips the re-run: there is no handoff to verify.
+ - **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
+-- **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them.
++- **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them. If the turn committed work, the checks run and their result is saved with that commit. Edits not yet committed wait for their commit, so ordinary turns end without running the test suite.
++- **Cut off mid-work:** when a turn ends on an error such as a usage limit (Claude Code and Antigravity report it), or a session stops mid-turn without a word (Codex), the next session's brief says its last steps may be missing from `HANDOFF.md` and lists the commands it ran after its last update. Switching to another agent when one runs out of quota loses less.
+ - **Attribution:** whenever an agent's hook fires, the handoff entries and commits that appeared since any session last looked are credited to that session, as long as they could be its work: they appeared while it was at work, and no other session's record already claims them. Agents working side by side don't take each other's credit. Changes made before a session starts (say, by you), work done while it sat idle, and commits a merge brings in are credited to no one, or stay with the session that made them. Agents never sign their own work; git commits stay authored by you.
+ 
+ ## What the next agent sees
+@@ -91,8 +92,26 @@ The brief also flags these:
+ 
+ Requires Python 3.11+ and git. No other dependencies.
+ 
++### Once for all your projects
++
++```bash
++pipx install shiftnote          # or: pip install --user shiftnote
++shiftnote install --global --folder ~/Projects   # --lang zh for Chinese templates
++```
++
++This writes hooks into each agent's user settings (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, keeping a backup of each) and your choices into `~/.config/shiftnote/config.toml`. From then on, in every git project inside the folders you named:
++
++- The first agent session there sets up the record: `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. The brief tells the agent, so it tells you. The test command shiftnote guesses runs when work is committed, not at every session start.
++- Every session gets the brief, its commands are recorded, and its stops are handled. Nothing to install per project.
++- A session opened in a folder above a project, say one holding several projects and your notes, gets that project's brief and is followed into the project it works in.
++
++Projects outside those folders are left alone, and so are folders listed under `exclude`: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. To undo: `shiftnote install --global --remove`. Global hooks need shiftnote 0.3.0 or later on PATH.
++
++### One project, for everyone who works on it
++
++Project hooks are committed with the project, so collaborators get them too:
++
+ ```bash
+-pipx install shiftnote          # or: pip install shiftnote
+ cd your-project
+ shiftnote init                  # --lang zh for Chinese templates
+ ```
+@@ -122,7 +141,9 @@ After that, each person sets things up once, and the hooks load by themselves fr
+ | Codex | trust the project, then trust the shiftnote hooks in `/hooks`; Codex asks again whenever the hooks change |
+ | Antigravity | none needed in our runs |
+ 
+-Run `shiftnote doctor` to check the setup. It reports what is missing and whether each agent's hooks have actually fired on this machine, for example that Codex is skipping hooks it hasn't been told to trust yet.
++Project hooks and global hooks can both be installed: each event is handled once, by whichever hook gets it first.
++
++Run `shiftnote doctor` to check the setup. It reports what is missing and whether each agent's hooks have actually fired on this machine, for example that Codex is skipping hooks it hasn't been told to trust yet. Outside a project, it checks the global hooks.
+ 
+ Other agents (Cursor and so on) follow the protocol block that `init` writes into `AGENTS.md`. They identify themselves with `shiftnote brief --agent cursor --model gpt-5.2` and record evidence with `shiftnote run -- <command>`.
+ 
+@@ -136,8 +157,9 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
+ | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
+ | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
+ | `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
+-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks (`--local`: this machine only, not for committing) |
+-| `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here |
++| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks in this project (`--local`: this machine only, not for committing) |
++| `shiftnote install --global --folder DIR [--lang zh] [--no-create]` | Install hooks once, in each agent's user settings, for every project inside DIR. `--remove` undoes it |
++| `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here. Outside a project: the global hooks |
+ | `shiftnote check` | Run every configured check once, including brief-only checks, and verify the goal lock if on. Non-zero exit on problems, for CI. |
+ | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
+ 
+@@ -164,6 +186,10 @@ Checked against each agent's hook documentation, then run for real with all thre
+ | Model name | from SessionStart or the transcript | in every hook | in every hook |
+ | Handoff reminder before stopping | yes | yes | yes |
+ | Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
++| Turn cut off by an error, e.g. a usage limit | yes (`StopFailure`) | no hook event; the next brief notices the unfinished turn | yes (`Stop` with an error reason) |
++| Global hooks, once for all projects | `~/.claude/settings.json` | `~/.codex/hooks.json`, trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
++
++Global hooks, the resume and compaction rules and the cut-off notice were added on 2026-12-18 and are tested with recorded hook payloads. They haven't run in the real apps yet.
+ 
+ ## Configuration
+ 
+@@ -185,6 +211,19 @@ lock = false                   # true: GOALS.md, checks and [protect] files need
+ files = []                     # with the lock on: e.g. ["tests/acceptance/*"]
+ ```
+ 
++Checks that a global hook guessed when it set up a project have `when = ["save"]`: they run when work is committed, not at every session start. Add `"brief"` once you've checked the command.
++
++Your own settings, written by `shiftnote install --global`:
++
++```toml
++# ~/.config/shiftnote/config.toml
++[global]
++folders = ["~/Projects"]       # global hooks act only on projects in here
++create = true                  # new git projects here get a record when a session starts
++exclude = []                   # projects or folders in there to leave alone
++lang = "en"                    # templates for new records: "en" or "zh"
++```
++
+ The **goal lock** is optional. With it on, agents can only *propose* goal changes. Editing `GOALS.md`, the checks, or a protected test (weakening a test to make it pass) is flagged until a human approves it.
+ 
+ ## Privacy
+@@ -192,6 +231,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
+ - The raw command log stays in `.shiftnote/local/`, which is git-ignored.
+ - Only evidence that `HANDOFF.md` cites, or that you record with `shiftnote run`, goes into the repo.
+ - Common credential formats are redacted from commands and output before they are written.
++- Global hooks also keep, on this machine only, which projects a session opened above them worked in (`~/.local/state/shiftnote/`).
+ - Still, review `.shiftnote/evidence/` before pushing a public repository.
+ 
+ ## What it is not
+@@ -203,7 +243,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
+ 
+ ## Status
+ 
+-Alpha (v0.2).
++Alpha (v0.3).
+ 
+ **Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
+ 
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index ed8f840..b1823a4 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -13,14 +13,14 @@
+ - **说法是不是真的**："试过 bcrypt，太慢"，真的吗？是在哪版代码上试的？
+ - **谁做了什么**：哪个 agent、哪个模型改了东西、同意了什么、否决了什么，人来 review 时说不清。
+ 
+-靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。
++靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。在电脑上装一次，你指定的文件夹里的所有项目就都生效了：不用每个项目单独装，也不用提醒 agent。
+ 
+ ## 交给你的 agent 安装
+ 
+-在要装 shiftnote 的项目里打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
++打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
+ 
+ ```text
+-在这个项目里装上 shiftnote（https://github.com/RealFoye/shiftnote）。
++在这台电脑上装好 shiftnote（https://github.com/RealFoye/shiftnote）。
+ 先读那个仓库里的 docs/AGENT_START.md，按里面的步骤一步步做。
+ 安装或修改任何东西之前，先按说明问我该问的问题，并告诉我你的方案。
+ 装完运行 `shiftnote doctor`，告诉我结果是不是 PASS，
+@@ -41,9 +41,10 @@
+ 
+ hook 自动完成的事：
+ 
+-- **开工**：agent 拿到一份简报。简报会重跑检查、和上次存档对比，列出每条记录的作者和证据，并标出可疑的地方。
++- **开工**：agent 拿到一份简报。简报会重跑检查、和上次存档对比，列出每条记录的作者和证据，并标出可疑的地方。如果是恢复之前的会话、代码和它离开时一样，或者只是上下文被压缩后接着干，就不重跑检查：这时没有交接需要核对。
+ - **每条 shell 命令**：连同退出码和输出末尾，记在本机。`HANDOFF.md` 引用了某条命令的 ID，下次存档时它就会转成仓库里的证据。没被引用的命令不会离开本机。
+-- **收工前**：提醒 agent 更新 `HANDOFF.md`，每次只提醒一次。触发条件有两个：提交了代码却没写交接；或者每过 10 轮对话。后一个条件保证纯讨论里拍板的事也会被记下。提醒里会列出它跑过的命令，方便直接引用。
++- **收工前**：提醒 agent 更新 `HANDOFF.md`，每次只提醒一次。触发条件有两个：提交了代码却没写交接；或者每过 10 轮对话。后一个条件保证纯讨论里拍板的事也会被记下。提醒里会列出它跑过的命令，方便直接引用。如果这一轮提交了代码，会跑检查，并把结果和这次提交一起存档。还没提交的改动等提交时再说，所以普通的一轮结束时不会跑整套测试。
++- **中途被打断**：一轮对话因为报错结束（比如额度用完，Claude Code 和 Antigravity 会报告），或者会话在一轮中间悄无声息地停了（Codex），下一个会话的简报会说明它最后几步可能没写进 `HANDOFF.md`，并列出它最后一次更新交接之后跑过的命令。一个 agent 额度用完、换另一个接着做时，丢的东西更少。
+ - **归属**：每当某个 agent 的 hook 触发，就把"从上次有会话查看以来"新出现的交接条目和提交，记到这个会话名下，前提是它们可能是这个会话做的：出现在它工作期间，而且没有记在别的会话名下。这样两个 agent 同时工作也不会抢对方的功劳。会话开始前就有的改动（比如你手动改的）、会话闲置期间别人做的工作、合并带进来的提交，不记给它：要么不记给任何人，要么留在原来做它的会话名下。agent 不需要自己署名，git 提交的作者仍然只有你。
+ 
+ ## 下一个 agent 会看到什么
+@@ -80,8 +81,26 @@ hook 自动完成的事：
+ 
+ 需要 Python 3.11+ 和 git，没有其他依赖。
+ 
++### 一次装好，所有项目都生效
++
++```bash
++pipx install shiftnote          # 或者：pip install --user shiftnote
++shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文模板
++```
++
++这会把 hook 写进各家 agent 的用户设置（`~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.gemini/config/hooks.json`，每个都先留一份备份），把你的选择写进 `~/.config/shiftnote/config.toml`。之后在你指定的文件夹里的每个 git 项目：
++
++- 第一次有 agent 在里面开会话时，自动建好交接记录：`GOALS.md`、`HANDOFF.md`、`.shiftnote/`，以及 `AGENTS.md` 里的一段协议。简报会告诉 agent，agent 再告诉你。shiftnote 猜出来的测试命令在提交代码时才跑，不是每次开会话都跑。
++- 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
++- 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
++
++这些文件夹以外的项目一律不碰，`exclude` 里列出的文件夹也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。撤销：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
++
++### 只装一个项目，参与项目的人都能用
++
++项目 hook 跟着项目一起提交，协作者也能拿到：
++
+ ```bash
+-pipx install shiftnote          # 或者：pip install shiftnote
+ cd your-project
+ shiftnote init --lang zh        # 生成中文模板
+ ```
+@@ -100,7 +119,7 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
+ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+ ```
+ 
+-提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，等他装好后自然生效。
++提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，装好之后自然生效。
+ 
+ 之后每个人只需做一次设置，以后 hook 都会自动加载：
+ 
+@@ -111,7 +130,9 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
+ | Codex | 信任这个项目，再在 `/hooks` 里确认 shiftnote 的 hook；hook 一改，Codex 会要求再确认一次 |
+ | Antigravity | 我们试用时不需要 |
+ 
+-运行 `shiftnote doctor` 可以检查设置。它会列出缺了什么，以及每家 agent 的 hook 在这台电脑上有没有真正触发过，比如 Codex 是不是还在跳过没被确认的 hook。
++项目 hook 和全局 hook 可以同时装：同一个事件只处理一次，谁先拿到谁处理。
++
++运行 `shiftnote doctor` 可以检查设置。它会列出缺了什么，以及每家 agent 的 hook 在这台电脑上有没有真正触发过，比如 Codex 是不是还在跳过没被确认的 hook。在项目以外运行时，检查的是全局 hook。
+ 
+ 其他工具（Cursor 等）按 `init` 写进 `AGENTS.md` 的协议执行：用 `shiftnote brief --agent cursor --model gpt-5.2` 报上身份，用 `shiftnote run -- <命令>` 记录证据。
+ 
+@@ -125,8 +146,9 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
+ | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
+ | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
+ | `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
+-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook（`--local`：只给本机用，不提交） |
+-| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发 |
++| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 在这个项目里安装 hook（`--local`：只给本机用，不提交） |
++| `shiftnote install --global --folder 目录 [--lang zh] [--no-create]` | 在各家 agent 的用户设置里装一次 hook，对目录里的所有项目生效。`--remove` 撤销 |
++| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发。在项目以外运行时检查全局 hook |
+ | `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
+ | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
+ 
+@@ -153,6 +175,43 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定
+ | 模型名 | 来自 SessionStart 或会话记录 | 每个 hook 都带 | 每个 hook 都带 |
+ | 收工提醒 | 有 | 有 | 有 |
+ | 禁止编辑 `.shiftnote/`（锁定时也包括目标文件） | 有 | 有（`apply_patch`） | 暂无 |
++| 一轮因报错（比如额度用完）中断 | 有（`StopFailure`） | 没有对应的 hook 事件；下一个简报会发现那一轮没结束 | 有（带错误原因的 `Stop`） |
++| 全局 hook，装一次全部生效 | `~/.claude/settings.json` | `~/.codex/hooks.json`，在 `/hooks` 里确认一次 | `~/.gemini/config/hooks.json` |
++
++全局 hook、恢复和压缩时的规则、中途被打断的提示是 2026-12-18 加的，用录下来的真实 hook 输入测过，还没在三家的真实应用里跑过。
++
++## 配置
++
++```toml
++# .shiftnote/config.toml
++[[check]]
++name = "tests"
++run = "python3 -m pytest -q"
++# timeout = 300, when = ["brief", "save"]；太慢的检查用 ["save"]
++
++[handoff]
++require_update = "on-commit"   # 或 "on-change" / "never"
++remind_after_turns = 10        # 0 = 关闭
++
++[goals]
++lock = false                   # true：GOALS.md、检查项和 [protect] 文件要 `shiftnote approve` 签字
++
++[protect]
++files = []                     # 打开锁定时用，例如 ["tests/acceptance/*"]
++```
++
++全局 hook 在建记录时猜出来的检查命令带 `when = ["save"]`：提交代码时才跑，不是每次开会话都跑。确认命令没问题后，可以加上 `"brief"`。
++
++`shiftnote install --global` 写下的个人设置：
++
++```toml
++# ~/.config/shiftnote/config.toml
++[global]
++folders = ["~/Projects"]       # 全局 hook 只在这些文件夹里的项目生效
++create = true                  # 这里的新 git 项目，开会话时自动建记录
++exclude = []                   # 这些文件夹里不想管的项目或子文件夹
++lang = "zh"                    # 新记录用的模板："en" 或 "zh"
++```
+ 
+ ## 目标锁定（可选）
+ 
+@@ -163,6 +222,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定
+ - 原始命令日志只存在 `.shiftnote/local/`，这个目录不进 git。
+ - 只有被 `HANDOFF.md` 引用的证据，或者用 `shiftnote run` 主动记录的证据，才会进仓库。
+ - 写入前会把常见的密钥格式打码。
++- 全局 hook 还会在本机（`~/.local/state/shiftnote/`）记下：在项目上层打开的会话进过哪些项目。
+ - 即便如此，推送公开仓库前，仍建议看一遍 `.shiftnote/evidence/`。
+ 
+ ## 不是什么
+@@ -174,7 +234,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定
+ 
+ ## 状态
+ 
+-Alpha（v0.2）。
++Alpha（v0.3）。
+ 
+ **真实 agent**：在真实的 Claude Code、Codex、Antigravity 会话里跑了两轮，一共发现并修复了 8 个问题，第二轮也确认了第一轮的修复有效。搭下面这个实验时又发现一个：Codex 沙箱里 `.git` 是只读的，shiftnote 在里面会失败。这个也已修复。
+ 
+diff --git a/docs/AGENT_START.md b/docs/AGENT_START.md
+index 48473da..4e61b09 100644
+--- a/docs/AGENT_START.md
++++ b/docs/AGENT_START.md
+@@ -1,34 +1,42 @@
+ # Installing shiftnote: instructions for an agent
+ 
+-You're a coding agent (Claude Code, Codex, Antigravity or similar) and your user wants shiftnote in one of their
+-projects. Follow these steps in order. Every step says how to tell that it worked and what to do if it didn't.
++You're a coding agent (Claude Code, Codex, Antigravity or similar) and your user wants shiftnote. Follow these
++steps in order. Every step says how to tell that it worked and what to do if it didn't.
+ 
+-shiftnote is a command-line tool. In the user's project it adds a shared work record (`HANDOFF.md`, `GOALS.md`,
+-`.shiftnote/`), a protocol block in `AGENTS.md`, and hooks that make Claude Code, Codex and Antigravity keep that
+-record. It changes files inside that project only. It never touches the user's global settings (`~/.claude`,
+-`~/.codex` and the like) or their git identity.
++shiftnote is a command-line tool. In a project it keeps a shared work record (`HANDOFF.md`, `GOALS.md`,
++`.shiftnote/`) and a protocol block in `AGENTS.md`, and hooks make Claude Code, Codex and Antigravity keep that
++record without being told. There are two ways to install the hooks:
+ 
+-## 1. Ask first, then propose a plan
++- **Once for all projects** (global, recommended for one person): hooks go into each agent's user settings, and
++  work in every git project inside the folders the user names. A project gets its record the first time an
++  agent session starts in it. Nothing to install per project.
++- **One project** (shared with a team): hooks are committed into the project, so everyone who clones it gets them.
+ 
+-Don't install or change anything yet. Ask the user:
++Both can be used together; each hook event is then handled once. shiftnote never changes the user's git identity
++or their global rules (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and the like).
+ 
+-1. **Which project?** The folder to set up. It must be a git repository.
+-2. **Which agents do they use there?** Claude Code, Codex, Antigravity, or several.
+-3. **Shared or local hooks?**
+-   - **Shared** (the default): the hook config is committed, so everyone who clones the project gets it. The
+-     hooks do nothing on machines without shiftnote.
+-   - **Local** (`--local`): this machine only.
+-4. **Template language:** English (`en`) or Chinese (`zh`).
+-5. **The test command.** What proves the project works (for example `pytest -q` or `npm test`). shiftnote runs it
+-   as a check and records the results.
+-6. **Anything they want to approve themselves:** for example committing, or editing `AGENTS.md`.
++## 1. Ask first, then propose a plan
+ 
+-Then tell the user exactly what you'll do. List the commands from steps 2–5 and the files they'll create or
+-change. Wait for their OK.
++Don't install or change anything yet. Ask the user:
+ 
+-If the project already has its own rules in `AGENTS.md` or `CLAUDE.md`, say so in the plan. Those files are only
+-added to: shiftnote inserts one marked block in `AGENTS.md` and one `@AGENTS.md` line in `CLAUDE.md`. Everything
+-else in them stays as it is.
++1. **All their projects, or one?** If unsure, recommend "all projects" unless they want the hooks committed for
++   a team.
++2. **Which agents do they use?** Claude Code, Codex, Antigravity, or several.
++3. **For all projects: which folders hold their projects?** For example `~/Projects` or `~/Desktop`. The global
++   hooks act only on git projects inside these folders, and leave everything else alone. Point out that a
++   repository cloned into these folders gets a record too, and its configured checks are run; folders to skip
++   can be excluded.
++4. **For all projects: should new projects get a record automatically?** The default is yes: the first session in
++   a project creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. With no, only projects
++   that already have a record are followed.
++5. **For one project: which project, shared or local hooks, and the test command** (for example `pytest -q`).
++   Shared hooks are committed; local ones (`--local`) are for this machine only.
++6. **Template language:** English (`en`) or Chinese (`zh`).
++7. **Anything they want to approve themselves:** for example committing, or editing `AGENTS.md`.
++
++Then tell the user exactly what you'll do: the commands from the steps below and the files they create or change.
++For the global install, name the agent settings files it changes (step 3A) and say that a backup of each is kept
++and that other tools' hooks in them stay. Wait for their OK.
+ 
+ ## 2. Install the command
+ 
+@@ -39,7 +47,7 @@ python3 --version
+ git --version
+ ```
+ 
+-Install it with whichever of these the user has. The first two put `shiftnote` on the PATH for every project:
++Install it so that `shiftnote` is on the PATH, with whichever of these the user has:
+ 
+ ```sh
+ pipx install shiftnote
+@@ -47,19 +55,13 @@ uv tool install shiftnote
+ python3 -m pip install --user shiftnote
+ ```
+ 
+-To keep it inside the project instead, install it into the project's `.venv`:
+-
+-```sh
+-.venv/bin/pip install shiftnote
+-```
+-
+-These install the latest release from PyPI. Only if the user asks for unreleased changes, install from GitHub
+-instead: replace `shiftnote` with `git+https://github.com/RealFoye/shiftnote` in the commands above.
++Global hooks find shiftnote only on the PATH. For one project, installing into the project's `.venv` also works
++(`.venv/bin/pip install shiftnote`); shared hooks look for `.venv/bin/shiftnote` when it isn't on the PATH.
+ 
+-The shared hooks look for shiftnote on the PATH first, then in `.venv/bin/shiftnote`.
+-
+-**Success:** `shiftnote --version` prints `shiftnote 0.2.0` or newer. If you used the `.venv` option, run
+-`.venv/bin/shiftnote --version` instead.
++**Success:** `shiftnote --version` prints a version, and for the global install
++`shiftnote install --help` mentions `--global` (it needs 0.3.0 or newer). If `--global` is missing, the release
++on PyPI is older: install from GitHub instead, replacing `shiftnote` with
++`git+https://github.com/RealFoye/shiftnote` in the command you used (with pipx, add `--force`).
+ 
+ **If it fails:**
+ 
+@@ -70,7 +72,41 @@ The shared hooks look for shiftnote on the PATH first, then in `.venv/bin/shiftn
+ - **`No matching distribution found for shiftnote`:** check the network and that Python is 3.11 or newer. If
+   PyPI can't be reached, install from GitHub as described above.
+ 
+-## 3. Set up the project
++## 3A. All projects: install the global hooks
++
++```sh
++shiftnote install --global --folder <folder> --lang en
++```
++
++Repeat `--folder` for each folder the user named. Use `--lang zh` for Chinese templates, and `--no-create` if the
++user doesn't want records created automatically. To install for only some agents, name one:
++`shiftnote install --global codex`.
++
++It writes:
++
++| Agent | File |
++|---|---|
++| Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR` if set) |
++| Codex | `~/.codex/hooks.json` (`$CODEX_HOME` if set) |
++| Antigravity | `~/.gemini/config/hooks.json` |
++| shiftnote's own settings | `~/.config/shiftnote/config.toml` |
++
++Before changing an agent's file for the first time, it keeps a copy next to it, ending in `.shiftnote-backup`.
++Hooks other tools have in those files are kept. If a file isn't valid JSON, nothing is changed: tell the user.
++
++**Success:** it prints `wrote global hooks to ...` for each agent, and no `WARNING` line. A warning that shiftnote
++isn't on the PATH means the hooks will do nothing: go back to step 2.
++
++**Steps only the user can take** (tell them; you can't do these):
++
++- **Codex** asks for a review of new hooks. The user runs `/hooks` in Codex once and trusts the shiftnote hooks.
++  Codex asks again only if the hooks change.
++- **Every agent** loads hooks when a session starts. Sessions already open, this one included, keep their old
++  settings.
++
++Then go to step 4.
++
++## 3B. One project: set it up and install its hooks
+ 
+ Run this at the project's root:
+ 
+@@ -80,30 +116,23 @@ git rev-parse --show-toplevel
+ shiftnote init --lang en
+ ```
+ 
+-Use `--lang zh` for Chinese templates. `init` creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/config.toml` and
+-`.shiftnote/.gitignore`, and adds the protocol block to `AGENTS.md`. Running it again doesn't overwrite existing
+-files.
++`init` creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/config.toml` and `.shiftnote/.gitignore`, and adds the
++protocol block to `AGENTS.md`. Running it again doesn't overwrite existing files. Everything else in `AGENTS.md`
++stays as it is.
+ 
+ **Success:** those files exist, and `AGENTS.md` contains `<!-- shiftnote:start -->`.
+ 
+-**If it fails:**
+-
+-- **`not inside a git repository`:** ask the user whether to run `git init` here. Don't run it on your own.
++**If it fails:** `not inside a git repository`: ask the user whether to run `git init` here. Don't run it on your
++own.
+ 
+ Next, set the checks. Open `.shiftnote/config.toml`, look for a `[[check]]` entry with the test command, and
+ make sure it matches what the user told you in step 1. If the command is commented out (`# run = ...`),
+-uncomment the whole entry and correct it. Then run:
+-
+-```sh
+-shiftnote check
+-```
++uncomment the whole entry and correct it. Then run `shiftnote check`.
+ 
+ **Success:** every check is listed, and they pass or fail as the project's tests do. A failing test is still a
+ working setup: report it, and don't change tests to make them pass.
+ 
+-## 4. Install the hooks
+-
+-Install them only for the agents the user named:
++Install the hooks for the agents the user named:
+ 
+ ```sh
+ shiftnote install claude-code
+@@ -111,7 +140,7 @@ shiftnote install codex
+ shiftnote install antigravity
+ ```
+ 
+-Add `--local` to each for local hooks. Each command prints the files it wrote:
++Add `--local` to each for local hooks.
+ 
+ | Agent | File | Also |
+ |---|---|---|
+@@ -119,17 +148,13 @@ Add `--local` to each for local hooks. Each command prints the files it wrote:
+ | Codex | `.codex/hooks.json` | |
+ | Antigravity | `.agents/hooks.json` | |
+ 
+-Hooks that other tools already have in these files are kept.
+-
+ **Success:** each command prints `wrote ... hooks to <file>`.
+ 
+-**Steps only the user can take** (tell them; you can't do these):
++**Steps only the user can take:**
+ 
+-- **Codex** runs project hooks only in trusted projects, and asks for a review of new or changed hooks. The user
+-  runs `/hooks` in Codex, trusts the shiftnote hooks, and starts a new session.
++- **Codex** runs project hooks only in trusted projects and asks for a review of new or changed hooks: `/hooks`.
+ - **Claude Code** may ask the user to trust the folder the first time.
+-- **Shared hooks:** commit the files from steps 3 and 4 so collaborators get them, if the user agreed to that in
+-  step 1:
++- **Shared hooks:** commit the files so collaborators get them, if the user agreed to that in step 1:
+ 
+   ```sh
+   git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
+@@ -137,45 +162,55 @@ Hooks that other tools already have in these files are kept.
+ 
+   Leave out any of these files that don't exist.
+ 
+-## 5. Check the setup
++## 4. Check the setup
+ 
+ ```sh
+ shiftnote doctor
+ ```
+ 
+-**Success:** the last line starts with `Result: PASS`, and the exit code is 0.
++Run it outside any project to check the global hooks, and inside a project to check that project too.
++
++**Success:** the last line starts with `Result: PASS`, and the exit code is 0. For the global install, the output
++names the agents and folders, and inside a project in those folders it says the global hooks act there.
+ 
+ **If the last line is `Result: FAIL`:** follow the `fix:` line under each `[FAIL]` and run `shiftnote doctor`
+ again.
+ 
+ Right after a fresh install, some warnings are expected. They don't stop shiftnote from working:
+ 
+-- **`hooks installed but never fired here`:** the hooks run from the next agent session onward. The current
+-  session started before they existed.
++- **`hooks installed but never fired here`:** the hooks run from the next agent session onward.
++- **`this repository has no handoff record yet`:** with the global install, it gets one when a session starts.
+ - **`... is not committed`:** only matters for shared hooks, until the user commits.
+-- **`no checks`:** set a check, as described in step 3.
++- **`no checks`:** set a check, as described in step 3B.
+ 
+-## 6. Report to the user
++## 5. Report to the user
+ 
+ Tell the user:
+ 
+-1. **Where shiftnote is installed:** the output of `command -v shiftnote`, or `.venv/bin/shiftnote`.
+-2. **What changed in the project:** the files from steps 3 and 4, and whether they're committed.
++1. **Where shiftnote is installed:** the output of `command -v shiftnote` and `shiftnote --version`.
++2. **What changed:** for the global install, the agent settings files, their backups and
++   `~/.config/shiftnote/config.toml`, and the folders it covers; for one project, the files from step 3B and
++   whether they're committed.
+ 3. **The `shiftnote doctor` result:** PASS or FAIL, and any warnings that are left.
+-4. **What only they can do:** trust the hooks in Codex (`/hooks`), and commit the files, if they haven't yet.
+-5. **The first thing to try:** start a new session of their agent in this folder. The first thing that session
+-   receives is the shiftnote brief: goals, check results and the handoff. Later, `shiftnote review` shows who did
+-   what, session by session.
++4. **What only they can do:** trust the hooks in Codex (`/hooks`), start new agent sessions, and commit project
++   files, if any.
++5. **The first thing to try:** start a new agent session in a project inside those folders. The first thing it
++   receives is the shiftnote brief. In a project without a record, the brief says one was just set up: `GOALS.md`
++   is theirs to fill in, and the guessed test command in `.shiftnote/config.toml` is worth a look. Later,
++   `shiftnote review` shows who did what, session by session.
+ 
+ ## Undoing it
+ 
+-- **Remove the hooks:** delete the shiftnote entries from the files in step 4. They're the commands that contain
+-  `shiftnote hook`. Or restore those files with git.
+-- **Remove the record:** delete `GOALS.md`, `HANDOFF.md`, `.shiftnote/`, and the block between
++- **Global hooks:** `shiftnote install --global --remove`. It removes the shiftnote hooks from the agents' files and
++  deletes `~/.config/shiftnote/config.toml`. The `.shiftnote-backup` copies stay until you delete them.
++- **Project hooks:** delete the shiftnote entries from the project files in step 3B (the commands that contain
++  `shiftnote hook`), or restore those files with git.
++- **A project's record:** delete `GOALS.md`, `HANDOFF.md`, `.shiftnote/`, and the block between
+   `<!-- shiftnote:start -->` and `<!-- shiftnote:end -->` in `AGENTS.md`.
+-- **Uninstall the command:** `pipx uninstall shiftnote`, `uv tool uninstall shiftnote`, or
++- **The command:** `pipx uninstall shiftnote`, `uv tool uninstall shiftnote`, or
+   `python3 -m pip uninstall shiftnote`.
+ 
+ ## Not tested
+ 
+-shiftnote is tested on macOS and Linux, with Python 3.11–3.15. It hasn't been tested on Windows.
++shiftnote is tested on macOS and Linux, with Python 3.11–3.15. It hasn't been tested on Windows. The global hooks
++are tested with recorded hook payloads, not yet in the real agent apps.
+diff --git a/docs/design.zh-CN.md b/docs/design.zh-CN.md
+index 8300d65..93662d3 100644
+--- a/docs/design.zh-CN.md
++++ b/docs/design.zh-CN.md
+@@ -2,7 +2,45 @@
+ 
+ > 项目名定为 `shiftnote`（交班记录）。和实现不一致的地方，以代码和 README 为准。
+ >
+-> 本文分两部分：开头是 v0.2 修订，下面的"草稿 v0"是第一版设计。两者冲突时，以 v0.2 修订为准。
++> 本文分三部分：开头是 v0.3 修订，然后是 v0.2 修订，最后的"草稿 v0"是第一版设计。互相冲突时，以较新的修订为准。
++
++## v0.3 修订（2026-12-18）
++
++起因是作者用下来的两个感受：一是"每次用到 shiftnote 都很慢"，二是"还得每次提醒 agent 用它"。
++
++### 慢在哪，怎么改
++
++实测（本仓库，194 个测试）：每次执行命令或改文件时，hook 只花 0.06–0.17 秒。慢集中在两处，都是把整套测试同步跑一遍，agent 要等它跑完：
++
++- 开会话（包括恢复会话、压缩上下文之后）：约 38 秒；
++- 一轮结束时，只要这一轮改过任何文件（改一行文档也算）：约 37 秒。
++
++改法：
++
++1. **存档只在有新提交时做。** 设计里本来写的就是"每个 commit 最多跑一次检查"，旧实现却是工作区有任何改动就跑。比较的基准是上次存档时实际测过的代码（快照），所以把测过的改动原样提交、或者只提交 HANDOFF.md，都不会再跑。
++2. **恢复会话、压缩上下文时不重跑检查。** 条件是代码和这个会话上次看到的一样（压缩时一律不跑）。被别人改过就照样重跑。新会话（包括换了一个 agent）照旧重跑：开工核对是 shiftnote 的核心。
++3. 考虑过把检查放到后台跑、不让 agent 等，否决了：后台跑测试时 agent 可能已经在改下一轮的代码，结果就对不上是哪一版代码测出来的。
++
++代价：存档不再记录"某一轮未提交的代码当时测试通过"。接手时如果一跑就失败，分不清是上一个人改坏的还是换了环境。作者确认了这个取舍。
++
++### 额度用完、换 agent 接着做
++
++作者的常见场景：一个 agent 额度用完，换另一个继续。这时通常没有提交。
++
++- Claude Code 因接口错误（包括额度用完）结束一轮时，触发的是 `StopFailure`，不是 `Stop`（官方 hooks 文档）。所以旧实现在这一刻既不跑检查，也提醒不了写交接。
++- 现在监听 `StopFailure`，Antigravity 的 `Stop` 带错误原因时也一样处理：把会话标成"被打断"，不跑检查。Codex 没有对应事件，靠下一个会话发现"上个会话最后一次正常收工之后还跑过命令"。
++- 下一个会话的简报会说明这一点，并列出上个会话最后一次更新交接之后跑过、交接里没有引用的命令。这些命令本来就被 hook 记在本机。
++
++### 不用每个项目装、不用提醒
++
++作者在另一个项目里需要一直提醒 agent，原因是 agent 开在上层文件夹（里面放着几个项目和文档），不在装了 shiftnote 的项目里。agent 只读它打开的文件夹的配置，所以 hook 和 AGENTS.md 都没生效。
++
++改法：全局 hook（`shiftnote install --global`），写进三家 agent 的用户设置（三家都支持，已核对官方文档）。
++
++- **只在用户指定的文件夹里生效。** 否则任何带 `.shiftnote/config.toml` 的仓库，被 agent 打开时都会自动执行它的检查命令，等于克隆别人的仓库就可能执行恶意命令。为此全局 hook 也不回退到项目的 `.venv/bin/shiftnote`。
++- **新项目自动建记录**，只在会话开始时建（agent 会从简报里得知，再告诉用户）。猜出来的检查命令设成 `when = ["save"]`：没人看过这条命令，而且慢的测试会拖住每个新会话。
++- **上层文件夹**：下面只有一个有记录的项目时，给它的简报；命令按 `cd <目录> &&` 或编辑的文件路径归到对应项目；收工时处理这个会话进过的每个项目。会话进过哪些项目记在 `~/.local/state/shiftnote/`。
++- **项目 hook 和全局 hook 同时装时去重**：同一个事件（同一 agent、事件和输入）谁先拿到谁处理。最初的方案是迁移时删掉项目里的 hook，后来改掉了：项目 hook 是提交给协作者用的，不该因为某个人装了全局 hook 就删掉。Codex 官方文档也写明，同一事件在多个文件里注册时会各执行一次。
+ 
+ ## v0.2 修订（2026-12-10）
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index e4e6d95..6681eb7 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name = "shiftnote"
+-version = "0.2.0"
++version = "0.3.0"
+ description = "Handoff notes for projects that move between coding agents like Claude Code, Codex and Antigravity: what was tried, decided and ruled out, with evidence, and which agent and model did it."
+ readme = "README.md"
+ license = "MIT"
+diff --git a/src/shiftnote/__init__.py b/src/shiftnote/__init__.py
+index 7b5df44..c22184d 100644
+--- a/src/shiftnote/__init__.py
++++ b/src/shiftnote/__init__.py
+@@ -1,3 +1,3 @@
+ """shiftnote: a handoff record that lives in the repo and is verified before it is trusted."""
+ 
+-__version__ = "0.2.0"
++__version__ = "0.3.0"
+diff --git a/src/shiftnote/agents.py b/src/shiftnote/agents.py
+index f5f8045..a77f51a 100644
+--- a/src/shiftnote/agents.py
++++ b/src/shiftnote/agents.py
+@@ -13,7 +13,7 @@ import time
+ from dataclasses import dataclass, field
+ from pathlib import Path
+ 
+-EVENTS = ("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop")
++EVENTS = ("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop", "stop-failure")
+ 
+ 
+ @dataclass
+@@ -31,6 +31,8 @@ class HookInput:
+     output: str = ""
+     stop_active: bool = False  # this stop already follows a hook-requested continuation
+     may_continue: bool = True  # False when asking the agent to continue would be wrong (e.g. user cancelled)
++    source: str | None = None  # why the session started: startup, resume, clear, compact or fork
++    error: str | None = None  # the turn ended on an error, e.g. a rate or usage limit (rate_limit)
+ 
+ 
+ def _str(value: object) -> str | None:
+@@ -230,7 +232,11 @@ class ClaudeCode(Adapter):
+             model=_str(payload.get("model")),
+             transcript_path=_str(payload.get("transcript_path")),
+             stop_active=bool(payload.get("stop_hook_active")),
++            source=_str(payload.get("source")),
+         )
++        if event == "stop-failure":  # StopFailure: the turn ended on an API error, such as a usage limit
++            inp.error = _str(payload.get("error")) or "unknown"
++            inp.may_continue = False
+         tool, args = payload.get("tool_name"), payload.get("tool_input") or {}
+         if tool in self.edit_tools:
+             inp.tool_kind = "edit"
+@@ -243,7 +249,7 @@ class ClaudeCode(Adapter):
+                 error = _text(payload.get("error"))
+                 inp.exit_code = None if payload.get("is_interrupt") else _exit_from_text(error.split("\n", 1)[0])
+                 inp.output = error
+-        if event == "stop" and not inp.model:
++        if event in ("stop", "stop-failure") and not inp.model:
+             inp.model = model_from_transcript(inp.transcript_path)
+         return inp
+ 
+@@ -261,6 +267,7 @@ class Codex(Adapter):
+             model=_str(payload.get("model")),
+             transcript_path=_str(payload.get("transcript_path")),
+             stop_active=bool(payload.get("stop_hook_active")),
++            source=_str(payload.get("source")),
+         )
+         tool, args = payload.get("tool_name"), payload.get("tool_input") or {}
+         if tool in self.edit_tools:
+@@ -276,6 +283,10 @@ class Codex(Adapter):
+         return inp
+ 
+ 
++# Stop reasons that mean the run was cut off rather than finished (antigravity.google/docs/hooks).
++ANTIGRAVITY_ERRORS = {"ERROR", "MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"}
++
++
+ class Antigravity(Adapter):
+     name = "antigravity"
+     edit_tools = {"edit_file", "write_file"}
+@@ -294,6 +305,8 @@ class Antigravity(Adapter):
+             stop_active=bool(payload.get("continuationActive")),
+             may_continue=reason in (None, "", "NO_TOOL_CALL") and payload.get("fullyIdle") is not False,
+         )
++        if event == "stop" and reason in ANTIGRAVITY_ERRORS:
++            inp.error = reason.lower()  # e.g. "error" (with the message in "error"), "max_token_budget_exceeded"
+         call = payload.get("toolCall") or {}
+         tool, args = call.get("name"), call.get("args") or {}
+         if tool in self.edit_tools:
+diff --git a/src/shiftnote/brief.py b/src/shiftnote/brief.py
+index 0e46330..68f8ec9 100644
+--- a/src/shiftnote/brief.py
++++ b/src/shiftnote/brief.py
+@@ -10,8 +10,8 @@ from .checks import CheckResult, run_check
+ from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, Check, Config
+ from .evidence import load_evidence, local_commands, summary
+ from .goals import GoalDiff, checks_trusted, diff_goals
+-from .record import capture, changed_since, load_status, uncommitted_changes, work_changes
+-from .session import attribution, label, list_records
++from .record import base_ref, capture, changed_since, load_status, uncommitted_changes, work_changes
++from .session import all_states, attribution, label, list_records
+ 
+ GOALS_MAX_LINES = 60
+ SECTION_MAX_LINES = 40
+@@ -134,7 +134,60 @@ def _session_line(record: dict) -> str:
+     return f"- {when} · {label(record)} · " + " · ".join(parts)
+ 
+ 
+-def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | None = None) -> str:
++def _cut_off(root: Path, session: dict | None, text: str) -> tuple[list[str], list[str]]:
++    """Attention lines and command lines about the last other session, if it stopped mid-work.
++
++    An agent that runs out of quota (or is closed) can't write up its last steps. Its hooks still recorded
++    its commands on this machine: list the ones after its last HANDOFF.md update that HANDOFF.md doesn't cite.
++    """
++    current = (session or {}).get("key")
++    last = next((s for s in all_states(root) if s.get("key") != current), None)
++    if last is None:
++        record = next((r for r in list_records(root) if r.get("key") != current), None)
++        cut = (record or {}).get("interrupted")
++        if not cut:
++            return [], []
++        return [f"The last session ({label(record)}) was cut off ({cut.get('reason')}) at {cut.get('at')}. "
++                "Its last steps may be missing from HANDOFF.md."], []  # fmt: skip
++    since = str(last.get("handoff_touched_at") or "")
++    known = set(handoff.cited(text))
++    later = [c for c in local_commands(root, last["key"])
++             if str(c.get("recorded_at") or "") >= since and c.get("id") not in known]  # fmt: skip
++    cut = last.get("interrupted")
++    unfinished = later and str(later[-1].get("recorded_at") or "") > str(last.get("stopped_at") or "")
++    if not cut and not unfinished:
++        return [], []
++    who = label(last)
++    if cut:
++        head = (f"The last session ({who}) was cut off ({cut.get('reason')}) at {cut.get('at')}. Its last steps "
++                "may be missing from HANDOFF.md.")  # fmt: skip
++    else:
++        head = (f"The last session ({who}) ran commands after its last HANDOFF.md update and has not finished a "
++                "turn since: it may still be at work, or it ran out of quota or was closed, in which case its last "
++                "steps are missing from HANDOFF.md.")  # fmt: skip
++    if later:
++        head += ' See "Last session\'s unrecorded commands" below and check what they showed before redoing them.'
++    lines = []
++    for c in later[-LIST_MAX:]:
++        code = "?" if c.get("exit_code") is None else c["exit_code"]
++        first = ((c.get("command") or "").strip().splitlines() or [""])[0]
++        when = str(c.get("recorded_at") or "")[:16].replace("T", " ")
++        lines.append(f"- {c.get('id')}  exit {code}  {when}  {first[:120]}")
++    return [head], lines
++
++
++def build_brief(
++    root: Path,
++    cfg: Config,
++    *,
++    run: bool = True,
++    session: dict | None = None,
++    skipped: str | None = None,
++    created: list[str] | None = None,
++    note: str | None = None,
++) -> str:
++    """The brief. ``skipped``: why checks were not re-run. ``created``: what a global hook just set up here.
++    ``note``: a line about where the session runs, e.g. above the project."""
+     state = capture(root)
+     goal_diff = diff_goals(root, cfg) if cfg.lock_goals else None
+     untrusted = goal_diff is not None and not checks_trusted(cfg, goal_diff)
+@@ -153,6 +206,14 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+         rows.append(CheckRow(check, saved, now, compare(check, saved, now, code_changed)))
+ 
+     attention = _goal_attention(goal_diff, root) if goal_diff else []
++    if created:
++        made = [line.removeprefix("created ").removeprefix("updated ") for line in created
++                if line.startswith(("created", "updated"))]  # fmt: skip
++        attention.append(
++            "shiftnote set up a handoff record in this project just now (" + ", ".join(made) + "). Tell the "
++            "user: GOALS.md is theirs to fill in, and the check in .shiftnote/config.toml was guessed. Commit "
++            "these files with your next commit."
++        )
+     if untrusted:
+         attention.append(
+             f"Checks were not run: {CONFIG_PATH} changed without human approval, so its commands are "
+@@ -169,7 +230,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+             "(rebased, or not fetched), so results cannot be tied to code."
+         )
+     elif commit and state.head:
+-        committed = work_changes(root, commit, state.head)
++        # Against the code the last save ran on: committing exactly what was saved is not unsaved work.
++        committed = work_changes(root, base_ref(root, status) or commit, state.head)
+         count = gitutil.count_commits(root, commit, state.head)
+         if count:
+             stat = gitutil.shortstat(root, commit, state.head, BOOKKEEPING)
+@@ -222,6 +284,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+             )
+     if sections.get("proposals"):
+         attention.append("HANDOFF.md has goal change proposals waiting for the user. Raise them.")
++    cut_heads, cut_commands = _cut_off(root, session, text)
++    attention += cut_heads
+ 
+     out: list[str] = ["# shiftnote brief", ""]
+     if session:
+@@ -236,6 +300,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+         else:
+             out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
+                     "`shiftnote run -- <command>`.", ""]  # fmt: skip
++    if note:
++        out += [note, ""]
+     out.append("## Needs attention")
+     if attention:
+         out += [f"- {item}" for item in attention]
+@@ -255,6 +321,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+ 
+     saved_at = f"{_short(commit)} at {status.get('saved_at')}" if status else "none"
+     out += ["", f"## Checks (last save: {saved_at})"]
++    if skipped and rows:
++        out.append(f"Not re-run: {skipped}.")
+     if not rows:
+         out.append("(no checks defined in .shiftnote/config.toml)")
+     for row in rows:
+@@ -265,6 +333,10 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
+     if changes_section:
+         out += ["", "## Since last save" if status else "## Work tree", *changes_section]
+ 
++    if cut_commands:
++        out += ["", "## Last session's unrecorded commands (this machine only; cite them to keep them)",
++                *cut_commands]  # fmt: skip
++
+     if previous:
+         out += ["", "## Recent sessions (`shiftnote review` for details)"]
+         out += [_session_line(r) for r in previous[:RECENT_SESSIONS]]
+diff --git a/src/shiftnote/cli.py b/src/shiftnote/cli.py
+index f09bbb3..74e0fa4 100644
+--- a/src/shiftnote/cli.py
++++ b/src/shiftnote/cli.py
+@@ -16,7 +16,7 @@ from .config import APPROVALS_LOG, APPROVED_PATH, ConfigError, is_initialized, l
+ from .doctor import diagnose, render
+ from .evidence import load_evidence, promote_cited, run_and_record, summary
+ from .goals import GoalDiff, approve, diff_goals
+-from .install import INSTALLERS, install_git_hook
++from .install import INSTALLERS, install_git_hook, install_global, uninstall_global
+ from .record import WorkState, changed_since, needs_save, save
+ from .review import build_review
+ from .scaffold import init
+@@ -75,7 +75,7 @@ def _parser() -> argparse.ArgumentParser:
+ 
+     p = sub.add_parser("save", help="record check results, cited evidence and this session's attribution")
+     p.add_argument(
+-        "--if-needed", action="store_true", help="skip the checks if the code is unchanged since the last save"
++        "--if-needed", action="store_true", help="skip the checks unless work was committed since the last save"
+     )
+     _who(p)
+ 
+@@ -85,7 +85,8 @@ def _parser() -> argparse.ArgumentParser:
+     p.add_argument("--last", type=_positive_count, metavar="N", help="only the latest N sessions (N > 0)")
+     p.add_argument("--since", type=_review_date, metavar="YYYY-MM-DD", help="sessions started on or after this date")
+ 
+-    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire")
++    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire (outside a "
++                   "project: the global hooks only)")  # fmt: skip
+ 
+     p = sub.add_parser("approve", help="(humans only) approve the current goal layer")
+     p.add_argument("-m", "--message", help="why the goals changed")
+@@ -94,11 +95,24 @@ def _parser() -> argparse.ArgumentParser:
+     p.add_argument("--goals-only", action="store_true", help="only verify the goal layer")
+     p.add_argument("--staged", action="store_true", help="verify the staged goal layer (implies --goals-only)")
+ 
+-    p = sub.add_parser("install", help="install hooks for an agent, or the git pre-commit hook")
+-    p.add_argument("target", choices=[*INSTALLERS, "git-hook"])
++    p = sub.add_parser(
++        "install",
++        help="install hooks for an agent in this project, the git pre-commit hook, or (--global) hooks for every "
++        "project in your folders",
++    )
++    p.add_argument("target", nargs="?", choices=[*INSTALLERS, "git-hook"],
++                   help="with --global: only this agent (default: all three)")  # fmt: skip
+     p.add_argument("--local", action="store_true",
+                    help="call this Python interpreter instead of `shiftnote` on PATH (claude-code: and write "
+                         ".claude/settings.local.json)")  # fmt: skip
++    p.add_argument("--global", dest="global_", action="store_true",
++                   help="install once in each agent's user settings; acts on projects inside --folder")  # fmt: skip
++    p.add_argument("--folder", action="append", default=[], metavar="DIR",
++                   help="with --global: follow projects inside this folder (repeatable; default: as set)")  # fmt: skip
++    p.add_argument("--lang", choices=["en", "zh"], help="with --global: language of new records' templates")
++    p.add_argument("--no-create", action="store_true",
++                   help="with --global: don't create records in new projects, only follow existing ones")  # fmt: skip
++    p.add_argument("--remove", action="store_true", help="with --global: remove the global hooks and settings")
+ 
+     p = sub.add_parser("hook", help="entry point for agent hooks (reads the hook payload on stdin)")
+     p.add_argument("agent", choices=sorted(ADAPTERS))
+@@ -277,12 +291,44 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
+     return 0
+ 
+ 
++def cmd_install_global(args: argparse.Namespace) -> int:
++    if args.target == "git-hook" or args.local:
++        print("shiftnote: --global installs agent hooks only (not git-hook or --local)", file=sys.stderr)
++        return 2
++    agents = [args.target] if args.target else list(INSTALLERS)
++    try:
++        if args.remove:
++            lines = uninstall_global(agents)
++        else:
++            lines = install_global(agents, folders=args.folder, lang=args.lang,
++                                   create=False if args.no_create else None)  # fmt: skip
++    except (ValueError, OSError) as exc:
++        print(f"shiftnote: {exc}", file=sys.stderr)
++        return 2
++    for line in lines:
++        print(f"shiftnote: {line}")
++    return 0
++
++
+ def main(argv: list[str] | None = None) -> int:
+     args = _parser().parse_args(argv)
+     if args.command == "hook":
+         return hooks.main(args.agent, args.event)
++    if args.command == "install" and args.global_:
++        return cmd_install_global(args)
++    if args.command == "install" and (args.folder or args.lang or args.no_create or args.remove):
++        print("shiftnote: --folder, --lang, --no-create and --remove go with --global", file=sys.stderr)
++        return 2
++    if args.command == "install" and not args.target:
++        print("shiftnote: name what to install (claude-code, codex, antigravity, git-hook), or use --global",
++              file=sys.stderr)  # fmt: skip
++        return 2
+ 
+     root = gitutil.find_root(Path.cwd())
++    if root is None and args.command == "doctor":
++        text, code = render(diagnose(None))
++        sys.stdout.write(text)
++        return code
+     if root is None:
+         print("shiftnote: not inside a git repository (run `git init` first).", file=sys.stderr)
+         return 2
+@@ -298,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
+         )
+         return 0
+     if not is_initialized(root):
++        if args.command == "doctor":
++            text, code = render(diagnose(root, initialized=False))
++            sys.stdout.write(text)
++            return code
+         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
+         return 2
+ 
+diff --git a/src/shiftnote/doctor.py b/src/shiftnote/doctor.py
+index 199d025..f58b670 100644
+--- a/src/shiftnote/doctor.py
++++ b/src/shiftnote/doctor.py
+@@ -14,8 +14,9 @@ from pathlib import Path
+ 
+ from . import gitutil
+ from .config import AGENTS_PATH, LOCAL_DIR, STATE_DIR, ConfigError, load_config
+-from .install import VENV_SHIFTNOTE
++from .install import VENV_SHIFTNOTE, global_files, is_global_hook
+ from .scaffold import BLOCK_START
++from .user import config_path, in_scope, load_user_config
+ 
+ PAYLOADS = f"{LOCAL_DIR}/payloads"
+ 
+@@ -53,12 +54,15 @@ def _mtime(path: Path) -> datetime:
+     return datetime.fromtimestamp(path.stat().st_mtime, UTC)
+ 
+ 
+-def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
++def _agent(root: Path, agent: str, tracked: set[str], covered: bool) -> list[Finding]:
+     configs = [rel for rel in AGENT_CONFIGS[agent] if (root / rel).is_file()
+                and f"shiftnote hook {agent}" in (root / rel).read_text(encoding="utf-8", errors="replace")]  # fmt: skip
+-    if not configs:
+-        return [Finding("off", f"{agent}: hooks not installed", f"shiftnote install {agent}")]
+     found: list[Finding] = []
++    if not configs and not covered:
++        return [Finding("off", f"{agent}: hooks not installed", f"shiftnote install {agent}, or --global")]
++    if not configs:
++        found.append(Finding("ok", f"{agent}: covered by your global hooks"))
++        return found + _fired(root, agent, [])
+     for rel in configs:
+         text = (root / rel).read_text(encoding="utf-8", errors="replace")
+         local = " -m shiftnote hook " in text
+@@ -70,6 +74,11 @@ def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
+     if len(configs) > 1:
+         found.append(Finding("warn", f"{agent}: installed in {' and '.join(configs)}, so every event runs twice",
+                              f"remove the shiftnote hooks from {configs[-1]}"))  # fmt: skip
++    return found + _fired(root, agent, configs)
++
++
++def _fired(root: Path, agent: str, configs: list[str]) -> list[Finding]:
++    found: list[Finding] = []
+     payloads = sorted((root / PAYLOADS).glob(f"{agent}-*.json"), key=lambda p: p.stat().st_mtime)
+     if not payloads:
+         found.append(Finding("warn", f"{agent}: hooks installed but never fired here", NEVER_FIRED_FIX[agent]))
+@@ -77,15 +86,61 @@ def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
+     last = _mtime(payloads[-1])
+     events = ", ".join(sorted(p.stem.removeprefix(f"{agent}-") for p in payloads))
+     found.append(Finding("ok", f"{agent}: last hook call {_ago(last)} (seen: {events})"))
+-    changed = max(_mtime(root / rel) for rel in configs)
++    changed = max((_mtime(root / rel) for rel in configs), default=last)
+     if agent == "codex" and changed > last:
+         found.append(Finding("warn", "codex: the hooks changed after they last fired; Codex skips changed hooks "
+                              "until you trust them again", NEVER_FIRED_FIX["codex"]))  # fmt: skip
+     return found
+ 
+ 
+-def diagnose(root: Path) -> list[Finding]:
+-    findings: list[Finding] = []
++def _global(root: Path | None) -> tuple[list[Finding], set[str]]:
++    """Findings about the global hooks, and the agents they cover in this project."""
++    user = load_user_config()
++    files = global_files()
++    installed = []
++    for agent, path in files.items():
++        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
++        if any(is_global_hook(line) for line in text.splitlines() if f"hook {agent} " in line):
++            installed.append(agent)
++    if user is None and not installed:
++        return [Finding("off", "global hooks: not installed", "shiftnote install --global --folder <dir>")], set()
++    found: list[Finding] = []
++    if user is None:
++        found.append(Finding("fail", f"global hooks installed for {', '.join(installed)}, but {config_path()} is "
++                             "missing, so they do nothing", "shiftnote install --global --folder <dir>"))  # fmt: skip
++        return found, set()
++    if user.problems:
++        found.append(Finding("fail", f"{config_path()}: {'; '.join(user.problems)}", "fix that file"))
++        return found, set()
++    folders = ", ".join(str(f) for f in user.folders) or "none"
++    found.append(Finding("ok", f"global hooks for {', '.join(installed) or 'no agent'}; folders: {folders}"
++                         + ("; new projects get a record" if user.create else "")))  # fmt: skip
++    missing = [a for a in files if a not in installed]
++    if missing:
++        found.append(Finding("off", f"global hooks not installed for {', '.join(missing)}",
++                             "shiftnote install --global"))  # fmt: skip
++    if installed and not shutil.which("shiftnote"):
++        found.append(Finding("fail", "shiftnote is not on PATH, so the global hooks do nothing",
++                             "pipx install shiftnote (or pip install --user) and put its folder on PATH"))  # fmt: skip
++    if root is None:
++        return found, set()
++    if in_scope(root, user):
++        found.append(Finding("ok", "this project is inside your folders, so the global hooks act here"))
++        return found, set(installed)
++    fix = "add its folder with shiftnote install --global --folder <dir>, or install project hooks"
++    found.append(Finding("off", "this project is outside your folders: global hooks leave it alone", fix))
++    return found, set()
++
++
++def diagnose(root: Path | None, *, initialized: bool = True) -> list[Finding]:
++    """Findings for a project, or for the global hooks alone when ``root`` is None."""
++    findings, covered = _global(root)
++    if root is None:
++        return findings
++    if not initialized:
++        findings.append(Finding("warn", "this repository has no handoff record yet",
++                                "start an agent session here (inside your folders) or run shiftnote init"))  # fmt: skip
++        return findings
+     on_path = shutil.which("shiftnote")
+     if on_path:
+         findings.append(Finding("ok", f"shiftnote found on PATH: {on_path}"))
+@@ -122,7 +177,7 @@ def diagnose(root: Path) -> list[Finding]:
+ 
+     tracked = set(gitutil.list_files(root, staged=True))
+     for agent in AGENT_CONFIGS:
+-        findings += _agent(root, agent, tracked)
++        findings += _agent(root, agent, tracked, agent in covered)
+     if any(f.text.startswith("claude-code: hooks in") for f in findings):
+         claude_md = root / "CLAUDE.md"
+         if not (claude_md.is_file() and "@AGENTS.md" in claude_md.read_text(encoding="utf-8", errors="replace")):
+diff --git a/src/shiftnote/hooks.py b/src/shiftnote/hooks.py
+index d9c9195..6e1c495 100644
+--- a/src/shiftnote/hooks.py
++++ b/src/shiftnote/hooks.py
+@@ -3,27 +3,42 @@ handoff before the agent stops.
+ 
+ Hooks read the agent's JSON payload on stdin and answer on stdout in that agent's format (see agents.py).
+ They never fail the agent's session: errors go to stderr and the hook exits 0.
++
++Hooks come in two scopes. Project hooks (``shiftnote install <agent>``) live in the project and act on it.
++Global hooks (``shiftnote install --global``) live in the agent's user settings and act on any project inside
++the folders named in the user's config (see user.py), set up a record in new projects there, and follow a
++session opened in a folder above its project. When both fire for the same event, whichever claims it first
++handles it and the other does nothing, so nothing is recorded twice.
+ """
+ 
+ from __future__ import annotations
+ 
+ import json
+ import os
++import re
++import shlex
+ import sys
++import time
+ from pathlib import Path
+ 
+ from . import gitutil
+-from .agents import ADAPTERS, HookInput, model_from_transcript
++from .agents import ADAPTERS, Adapter, HookInput, model_from_transcript
+ from .brief import build_brief
+ from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
+-from .evidence import local_commands, promote_cited, record_command
++from .evidence import is_trivial, local_commands, promote_cited, record_command
+ from .goals import checks_trusted, diff_goals, is_goal_path
+ from .handoff import cited, read
+ from .record import WorkState, base_ref, capture, changed_since, load_status, needs_save, save, work_changes
++from .scaffold import init
+ from .session import SESSION_ENV, Identity, add_model, current_session, observe, save_state, start_session, write_record
++from .user import SCOPE_ENV, UserConfig, in_scope, load_user_config, prune_session_index, remember_root, session_roots
++from .util import now_iso, sha256
+ 
+ ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
+ LIST_COMMANDS = 15
++EVENTS_DIR = f"{LOCAL_DIR}/events"
++CLAIM_SECONDS = 30  # the same event from the other scope arrives within this window
++CLAIM_KEEP_SECONDS = 3600
+ 
+ 
+ def guard(root: Path, cfg: Config, inp: HookInput) -> str | None:
+@@ -124,6 +139,7 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
+         why = f"{HANDOFF_PATH} has not been updated in the last {cur['turns_since_handoff']} turns."
+         optional = True
+ 
++    cur["tree_seen"] = state.tree
+     if why and not inp.stop_active and inp.may_continue:
+         cur["turns_since_handoff"] = 0
+         save_state(root, cur)
+@@ -133,11 +149,27 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
+     status = save(root, cfg, session=cur["key"])[0] if needs_save(root, cfg, state) else None
+     if status is not None:
+         cur["handoff_changes_since_save"] = 0
++    cur["stopped_at"] = now_iso()
++    cur.pop("interrupted", None)  # finished a turn normally after all
+     save_state(root, cur)
+     write_record(root, cur, status=status)
+     return None
+ 
+ 
++def interrupted(root: Path, inp: HookInput, cur: dict) -> None:
++    """The turn ended on an error, such as a usage limit: the agent can't write its handoff any more.
++
++    Record that, so the next session's brief says the last steps may be missing from HANDOFF.md and lists
++    the commands this session ran after its last handoff update. No checks: nobody waits for them now.
++    """
++    observe(root, cur)
++    cur["tree_seen"] = capture(root).tree
++    cur["interrupted"] = {"at": now_iso(), "reason": inp.error or "unknown"}
++    promote_cited(root)
++    save_state(root, cur)
++    write_record(root, cur)
++
++
+ def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
+     """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
+     try:
+@@ -148,44 +180,228 @@ def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
+         pass
+ 
+ 
+-def handle(agent: str, event: str, payload: dict) -> dict | None:
+-    adapter = ADAPTERS[agent]
+-    inp = adapter.parse(event, payload)
++def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> bool:
++    """False if the other scope's hook already handled this very event (same agent, event and payload).
++
++    A project and a global hook both receive the identical payload, at the same moment. A repeat from the
++    same scope is a new event that happens to look the same (e.g. two identical stops), so it goes through.
++    """
++    key = sha256(json.dumps([agent, event, payload], sort_keys=True, ensure_ascii=False).encode())[-32:]
++    path = root / EVENTS_DIR / key
+     try:
+-        root = gitutil.find_root(inp.cwd or Path.cwd())
++        path.parent.mkdir(parents=True, exist_ok=True)
++        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
++    except FileExistsError:
++        try:
++            fresh = time.time() - path.stat().st_mtime < CLAIM_SECONDS
++            holder = path.read_text(encoding="utf-8")
++        except OSError:
++            return True
++        if fresh and holder != scope:  # an empty file: the other hook is writing its name right now
++            return False
++        path.write_text(scope, encoding="utf-8")
++        return True
+     except OSError:
+-        return adapter.nothing()
+-    if root is None or not is_initialized(root):
++        return True  # can't keep a marker here: handle it rather than lose it
++    with os.fdopen(fd, "w", encoding="utf-8") as fh:
++        fh.write(scope)
++    return True
++
++
++def _prune_claims(root: Path) -> None:
++    directory = root / EVENTS_DIR
++    if not directory.is_dir():
++        return
++    cutoff = time.time() - CLAIM_KEEP_SECONDS
++    for path in directory.iterdir():
++        try:
++            if path.stat().st_mtime < cutoff:
++                path.unlink()
++        except OSError:
++            pass
++
++
++def _skip_reason(root: Path, inp: HookInput, cur: dict) -> str | None:
++    """Why the brief need not re-run the checks, or None to run them.
++
++    A session that was compacted, or that resumes with the code just as it left it, is the same agent
++    carrying on: there is no handoff to verify. A new session, another agent included, always verifies.
++    """
++    if inp.source == "compact":
++        return "this session was compacted and carries on, so there is no handoff to verify"
++    if inp.source == "resume" and cur.get("tree_seen") and cur["tree_seen"] == capture(root).tree:
++        return "this session is resuming and the code is as it left it"
++    return None
++
++
++def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: str,
++         created: list[str] | None = None, note: str | None = None) -> dict | None:  # fmt: skip
++    """Handle one event for one initialised project."""
++    agent, event = inp.agent, inp.event
++    if event != "pre-tool-use" and not _claim(root, agent, event, payload, scope):
+         return adapter.nothing()
+     _keep_payload(root, agent, event, payload)
+     cfg = load_config(root)
+-    ident = Identity(inp.agent, inp.session_id, inp.model)
+-
+     if event == "pre-tool-use":
+         reason = guard(root, cfg, inp)
+         return adapter.deny(reason) if reason else adapter.nothing()
+ 
++    ident = Identity(inp.agent, inp.session_id, inp.model)
+     cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
+     if not cur.get("models") and inp.transcript_path and agent == "claude-code":
+         add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
+ 
+     if event == "session-start":
++        _prune_claims(root)
+         _export_session(cur)
++        skip = _skip_reason(root, inp, cur)
++        text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note)
++        cur["tree_seen"] = capture(root).tree  # what this session saw when it (re)started
+         save_state(root, cur)
+-        return adapter.context(build_brief(root, cfg, session=cur))
++        return adapter.context(text)
+     if event in ("post-tool-use", "post-tool-use-failure"):
+         observe(root, cur)
+         if inp.tool_kind == "shell" and inp.command:
++            workdir = inp.cwd or Path.cwd()
++            inside = workdir.resolve().is_relative_to(root.resolve())
+             record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
+-                           source=f"hook:{agent}", model=inp.model, cwd=inp.cwd or Path.cwd())  # fmt: skip
++                           source=f"hook:{agent}", model=inp.model, cwd=workdir if inside else None)  # fmt: skip
+         save_state(root, cur)
+         return adapter.nothing()
++    if event == "stop-failure" or (event == "stop" and inp.error):
++        interrupted(root, inp, cur)
++        return adapter.nothing()
+     if event == "stop":
+         message = stop(root, cfg, inp, cur)
+         return adapter.block_stop(message) if message else adapter.nothing()
+     return adapter.nothing()
+ 
+ 
++def _set_up(root: Path, user: UserConfig) -> list[str]:
++    """Give a project in the user's folders its record, the first time an agent works there."""
++    return init(root, user.lang, auto=True)
++
++
++def _projects_below(folder: Path, user: UserConfig) -> list[Path]:
++    """Projects with a record directly inside a folder that is not itself a project."""
++    try:
++        children = sorted(p for p in folder.iterdir() if p.is_dir() and not p.name.startswith("."))
++    except OSError:
++        return []
++    return [p for p in children if (p / ".git").exists() and is_initialized(p) and in_scope(p, user)]
++
++
++_CD = re.compile(r"""^\s*cd\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""")
++
++
++def _command_dir(command: str, where: Path) -> Path | None:
++    """The folder a shell command works in, when it starts with `cd <dir> &&`."""
++    match = _CD.match(command)
++    if not match:
++        return None
++    try:
++        target = Path(os.path.expanduser(shlex.split(match.group(1))[0]))
++    except (ValueError, IndexError):
++        return None
++    return target if target.is_absolute() else where / target
++
++
++def _root_of(path: Path) -> Path | None:
++    probe = path
++    while not probe.exists() and probe != probe.parent:
++        probe = probe.parent
++    if probe.is_file():
++        probe = probe.parent
++    try:
++        return gitutil.find_root(probe)
++    except OSError:
++        return None
++
++
++def _above(adapter: Adapter, inp: HookInput, payload: dict, where: Path, user: UserConfig) -> dict | None:
++    """A global hook in a folder that is not a project, such as one holding several projects.
++
++    The session gets the brief of the single project below it. Its edits and commands are credited to the
++    project they touch, and its stop is handled in every project it worked in.
++    """
++    agent, event, sid = inp.agent, inp.event, inp.session_id
++    projects = _projects_below(where, user)
++    if event == "session-start":
++        prune_session_index()
++        if len(projects) == 1:
++            remember_root(agent, sid, projects[0])
++            note = (f"This session runs in {where}, a folder above the project. This brief is for "
++                    f"{projects[0].name}/; shiftnote records the work you do there.")  # fmt: skip
++            return _act(adapter, inp, payload, projects[0], scope="global", note=note)
++        if projects:
++            names = ", ".join(f"{p.name}/" for p in projects)
++            return adapter.context(
++                f"# shiftnote\n\nThis session runs in {where}, which holds several projects with a handoff "
++                f"record: {names}. Before you work in one, run `shiftnote brief` there and read it. "
++                "shiftnote records your work in the project it touches.\n"
++            )
++        return adapter.nothing()
++
++    if event in ("stop", "stop-failure"):
++        answer = adapter.nothing()
++        for root in session_roots(agent, sid):
++            if root.is_dir() and is_initialized(root) and in_scope(root, user):
++                result = _act(adapter, inp, payload, root, scope="global")
++                if result and result != adapter.nothing() and answer == adapter.nothing():
++                    answer = result  # ask once; the other projects get their turn at the next stop
++        return answer
++
++    # A tool call: find the project it touches.
++    targets: list[Path] = []
++    workdir = None
++    if inp.tool_kind == "edit":
++        targets = [Path(p) if Path(p).is_absolute() else where / p for p in inp.paths]
++    elif inp.tool_kind == "shell" and inp.command and not is_trivial(inp.command):
++        workdir = _command_dir(inp.command, where)
++        if workdir is not None:
++            targets = [workdir]
++        elif len(projects) == 1:
++            targets = [projects[0]]  # ran in a work directory the hook can't see; the only project here
++    # Only projects that have a record: a new one gets its record when a session starts in it.
++    roots = {r for t in targets if (r := _root_of(t)) is not None and is_initialized(r) and in_scope(r, user)}
++    answer = adapter.nothing()
++    for root in sorted(roots):
++        if event != "pre-tool-use":
++            remember_root(agent, sid, root)
++        if inp.tool_kind == "shell":
++            inp.cwd = workdir  # None when unknown: the command is recorded without a work directory
++        result = _act(adapter, inp, payload, root, scope="global")
++        if result and result != adapter.nothing():
++            answer = result
++    return answer
++
++
++def handle(agent: str, event: str, payload: dict, *, scope: str = "project") -> dict | None:
++    adapter = ADAPTERS[agent]
++    inp = adapter.parse(event, payload)
++    where = inp.cwd or Path.cwd()
++    user = None
++    if scope == "global":
++        user = load_user_config()
++        if user is None or user.problems or not in_scope(where, user):
++            return adapter.nothing()  # outside the user's folders: global hooks stay out of it
++    try:
++        root = gitutil.find_root(where)
++    except OSError:
++        return adapter.nothing()
++    if root is None:
++        return _above(adapter, inp, payload, where, user) if user is not None else adapter.nothing()
++    if user is not None and not in_scope(root, user):
++        return adapter.nothing()
++    created = None
++    if not is_initialized(root):
++        # A global hook gives a project in the user's folders its record when a session starts there.
++        if user is None or not user.create or event != "session-start":
++            return adapter.nothing()
++        created = _set_up(root, user)
++    return _act(adapter, inp, payload, root, scope=scope, created=created)
++
++
+ def _export_session(cur: dict) -> None:
+     """Claude Code sources $CLAUDE_ENV_FILE into its shell, so `shiftnote run` there knows its session."""
+     env_file = os.environ.get("CLAUDE_ENV_FILE")
+@@ -198,7 +414,7 @@ def _export_session(cur: dict) -> None:
+         pass
+ 
+ 
+-def run_hook(agent: str, event: str, stdin_text: str) -> str | None:
++def run_hook(agent: str, event: str, stdin_text: str, *, scope: str = "project") -> str | None:
+     """Handle one hook call. Returns the JSON to print, if any."""
+     try:
+         payload = json.loads(stdin_text) if stdin_text.strip() else {}
+@@ -206,14 +422,15 @@ def run_hook(agent: str, event: str, stdin_text: str) -> str | None:
+         payload = {}
+     if not isinstance(payload, dict):
+         payload = {}
+-    out = handle(agent, event, payload)
++    out = handle(agent, event, payload, scope=scope)
+     return json.dumps(out, ensure_ascii=False) if out is not None else None
+ 
+ 
+ def main(agent: str, event: str) -> int:
+     stdin_text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
++    scope = "global" if os.environ.get(SCOPE_ENV) == "global" else "project"
+     try:
+-        out = run_hook(agent, event, stdin_text)
++        out = run_hook(agent, event, stdin_text, scope=scope)
+     except Exception as exc:  # a broken hook must never break the agent's session
+         print(f"shiftnote hook {agent} {event}: {exc}", file=sys.stderr)
+         fallback = ADAPTERS[agent].nothing() if agent in ADAPTERS else None
+diff --git a/src/shiftnote/install.py b/src/shiftnote/install.py
+index 33a6022..ad4ad8e 100644
+--- a/src/shiftnote/install.py
++++ b/src/shiftnote/install.py
+@@ -3,12 +3,15 @@
+ from __future__ import annotations
+ 
+ import json
++import os
+ import shlex
++import shutil
+ import stat
+ import sys
+ from pathlib import Path
+ 
+ from . import gitutil
++from .user import SCOPE_ENV, UserConfig, config_path, load_user_config, write_user_config
+ 
+ GIT_HOOK_MARK = "# shiftnote pre-commit hook"
+ ANTIGRAVITY_KEY = "shiftnote"
+@@ -48,8 +51,21 @@ def hook_command(cmd: str | None, args: str) -> str:
+     )
+ 
+ 
++GLOBAL = "global"  # pass as cmd: hooks for the agent's user settings
++
++
++def global_hook_command(args: str) -> str:
++    """Shell command for a global hook: shiftnote on PATH, told it runs as a global hook.
++
++    No fallback to a project's .venv: a global hook runs in every project, and a repository must not be able
++    to put its own `shiftnote` in the way. Without shiftnote on PATH it does nothing and exits 0.
++    """
++    return f"sh -c 'command -v shiftnote >/dev/null 2>&1 && exec env {SCOPE_ENV}=global shiftnote {args}; exit 0'"
++
++
+ def _handler(cmd: str | None, agent: str, event: str, timeout: int | None = None) -> dict:
+-    handler = {"type": "command", "command": hook_command(cmd, f"hook {agent} {event}")}
++    args = f"hook {agent} {event}"
++    handler = {"type": "command", "command": global_hook_command(args) if cmd == GLOBAL else hook_command(cmd, args)}
+     if timeout:
+         handler["timeout"] = timeout
+     return handler
+@@ -66,6 +82,8 @@ def claude_code_hooks(cmd: str | None) -> dict[str, list[dict]]:
+         ],
+         "PostToolUseFailure": [{"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60)]}],
+         "Stop": [{"hooks": [_handler(cmd, a, "stop", 900)]}],
++        # The turn ended on an API error such as a usage limit: note it for the next session's brief.
++        "StopFailure": [{"hooks": [_handler(cmd, a, "stop-failure", 60)]}],
+     }
+ 
+ 
+@@ -98,9 +116,14 @@ def _is_ours(handler: object) -> bool:
+         command.startswith("shiftnote hook ")
+         or " -m shiftnote hook " in command
+         or (command.startswith("sh -c 'if command -v shiftnote ") and "exec shiftnote hook " in command)
++        or (command.startswith("sh -c 'command -v shiftnote ") and " shiftnote hook " in command)
+     )
+ 
+ 
++def is_global_hook(command: str) -> bool:
++    return f"{SCOPE_ENV}=global shiftnote hook " in command
++
++
+ def _without_ours(groups: list) -> list:
+     """A matcher group may include another tool's handlers next to ours."""
+     kept = []
+@@ -144,7 +167,10 @@ def _dump(path: Path, data: dict) -> None:
+ 
+ def _nested(root: Path, rel: str, ours: dict[str, list[dict]]) -> None:
+     """Claude Code and Codex: {"hooks": {Event: [matcher groups]}}."""
+-    path = root / rel
++    _nested_file(root / rel, rel, ours)
++
++
++def _nested_file(path: Path, rel: str, ours: dict[str, list[dict]]) -> None:
+     data = _load(path, rel)
+     hooks = data.setdefault("hooks", {})
+     if not isinstance(hooks, dict):
+@@ -155,7 +181,10 @@ def _nested(root: Path, rel: str, ours: dict[str, list[dict]]) -> None:
+ 
+ def _remove_ours(root: Path, rel: str) -> bool:
+     """Drop shiftnote's hook groups from a Claude Code settings file, keeping everything else in it."""
+-    path = root / rel
++    return _remove_ours_file(root / rel, rel)
++
++
++def _remove_ours_file(path: Path, rel: str) -> bool:
+     data = _load(path, rel)
+     hooks = data.get("hooks")
+     if not isinstance(hooks, dict):
+@@ -182,7 +211,7 @@ def _remove_ours(root: Path, rel: str) -> bool:
+ def install_claude_code(root: Path, *, local: bool = False) -> list[str]:
+     rel = ".claude/settings.local.json" if local else ".claude/settings.json"
+     _nested(root, rel, claude_code_hooks(_command(local)))
+-    done = [f"wrote SessionStart, PreToolUse, PostToolUse, PostToolUseFailure and Stop hooks to {rel}"]
++    done = [f"wrote SessionStart, PreToolUse, PostToolUse, PostToolUseFailure, Stop and StopFailure hooks to {rel}"]
+     if not local and _remove_ours(root, ".claude/settings.local.json"):
+         done.append("removed the earlier --local shiftnote hooks from .claude/settings.local.json (no double runs)")
+     # Claude Code reads CLAUDE.md; point it at the protocol in AGENTS.md.
+@@ -235,3 +264,107 @@ INSTALLERS = {
+     "codex": install_codex,
+     "antigravity": install_antigravity,
+ }
++
++
++# --- global hooks: installed once in each agent's user settings ---------------------------------
++
++
++def global_files() -> dict[str, Path]:
++    """Where each agent reads user-level hooks (checked against their docs 2026-12-18)."""
++    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
++    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
++    return {
++        "claude-code": claude / "settings.json",
++        "codex": codex / "hooks.json",
++        "antigravity": Path.home() / ".gemini" / "config" / "hooks.json",
++    }
++
++
++def _shown(path: Path) -> str:
++    home = Path.home()
++    return "~/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else str(path)
++
++
++def _backup(path: Path) -> str | None:
++    """Keep a copy of a user's settings file the first time shiftnote changes it."""
++    copy = path.with_name(path.name + ".shiftnote-backup")
++    if path.is_file() and not copy.exists():
++        shutil.copy2(path, copy)
++        return _shown(copy)
++    return None
++
++
++def _write_global(agent: str, path: Path) -> None:
++    rel = _shown(path)
++    if agent == "antigravity":
++        data = _load(path, rel)
++        data[ANTIGRAVITY_KEY] = antigravity_hooks(GLOBAL)
++        _dump(path, data)
++    else:
++        _nested_file(path, rel, claude_code_hooks(GLOBAL) if agent == "claude-code" else codex_hooks(GLOBAL))
++
++
++def _remove_global(agent: str, path: Path) -> bool:
++    if not path.is_file():
++        return False
++    rel = _shown(path)
++    if agent != "antigravity":
++        return _remove_ours_file(path, rel)
++    data = _load(path, rel)
++    if ANTIGRAVITY_KEY not in data:
++        return False
++    del data[ANTIGRAVITY_KEY]
++    _dump(path, data)
++    return True
++
++
++def install_global(
++    agents: list[str], *, folders: list[str], lang: str | None = None, create: bool | None = None
++) -> list[str]:
++    """Hooks for every project inside ``folders``, in each agent's user settings. Changes nothing else."""
++    files = global_files()
++    old = load_user_config()
++    if old is not None and old.problems:
++        raise ValueError(f"{config_path()}: {'; '.join(old.problems)}; fix it first, nothing was changed")
++    chosen = tuple(Path(os.path.expanduser(f)).resolve() for f in folders) or (old.folders if old else ())
++    if not chosen:
++        raise ValueError("name the folders whose projects shiftnote should follow, e.g. --folder ~/Projects")
++    missing = [str(f) for f in chosen if not f.is_dir()]
++    if missing:
++        raise ValueError(f"not a folder: {', '.join(missing)}; nothing was changed")
++    for agent in agents:  # check every file before changing any
++        _load(files[agent], _shown(files[agent]))
++    cfg = UserConfig(
++        folders=chosen,
++        exclude=old.exclude if old else (),
++        create=create if create is not None else (old.create if old else True),
++        lang=lang or (old.lang if old else "en"),
++    )
++    done = [f"wrote {_shown(write_user_config(cfg))}: shiftnote follows projects in {', '.join(map(str, chosen))}"]
++    if cfg.create:
++        done.append("git projects there get a handoff record the first time an agent session starts in them")
++    for agent in agents:
++        path = files[agent]
++        backup = _backup(path)
++        _write_global(agent, path)
++        done.append(f"{agent}: wrote global hooks to {_shown(path)}" + (f" (backup: {backup})" if backup else ""))
++    if "codex" in agents:
++        done.append("codex: run /hooks in Codex once and trust the shiftnote hooks; it asks again only if they change")
++    if not shutil.which("shiftnote"):
++        done.append("WARNING: shiftnote is not on PATH, so the global hooks will do nothing. Install it with pipx "
++                    "or pip --user and make sure that folder is on PATH.")  # fmt: skip
++    done.append("start new agent sessions to load the hooks; sessions already open keep their old settings")
++    return done
++
++
++def uninstall_global(agents: list[str]) -> list[str]:
++    files = global_files()
++    done = []
++    for agent in agents:
++        if _remove_global(agent, files[agent]):
++            done.append(f"{agent}: removed the global hooks from {_shown(files[agent])}")
++    path = config_path()
++    if path.is_file():
++        path.unlink()
++        done.append(f"removed {_shown(path)}")
++    return done or ["no global shiftnote hooks were installed"]
+diff --git a/src/shiftnote/record.py b/src/shiftnote/record.py
+index 1188f7a..7556865 100644
+--- a/src/shiftnote/record.py
++++ b/src/shiftnote/record.py
+@@ -89,12 +89,22 @@ def save(root: Path, cfg: Config, *, session: str | None = None) -> tuple[dict,
+ 
+ 
+ def needs_save(root: Path, cfg: Config, state: WorkState | None = None) -> bool:
++    """True when the checks should run again: new committed work since the last save, or redefined checks.
++
++    Uncommitted edits don't count. Saving at every turn that touched a file ran the whole test suite while
++    the agent waited, for a result the next session's brief re-runs anyway; commits are the unit of work.
++    """
+     status = load_status(root)
+     if status is None:
+         return True
+-    changed = changed_since(root, status, state or capture(root))
+-    if changed is None or changed:
+-        return True
+-    # Same code: save again only if the checks were redefined since.
+     saved = status.get("checks") or {}
+-    return any(c.name not in saved or saved[c.name].get("run") != c.run for c in cfg.checks if "save" in c.when)
++    if any(c.name not in saved or saved[c.name].get("run") != c.run for c in cfg.checks if "save" in c.when):
++        return True
++    head = (state or capture(root)).head
++    if head is None or head == status.get("commit"):
++        return False
++    ref = base_ref(root, status)
++    if ref is None or (status.get("dirty") and ref != status.get("tree")):
++        return True  # can't tell what the last save ran on
++    # Compare with the code the checks last ran on: committing exactly what was saved needs no new run.
++    return bool(work_changes(root, ref, head))
+diff --git a/src/shiftnote/scaffold.py b/src/shiftnote/scaffold.py
+index fed056c..b401286 100644
+--- a/src/shiftnote/scaffold.py
++++ b/src/shiftnote/scaffold.py
+@@ -174,6 +174,17 @@ run = "{run}"
+ # when = ["brief", "save"]  # use ["save"] for checks too slow to re-run at every session start
+ """
+ 
++# Set up automatically (global hooks): run the detected tests when work is committed, not at every session
++# start. Nobody has looked at this command yet, and a slow suite would hold up every new session.
++CONFIG_CHECK_AUTO = """\
++# Found automatically when an agent first worked here. Check that it is the right command.
++[[check]]
++name = "tests"
++run = "{run}"
++# timeout = 300   # seconds
++when = ["save"]   # add "brief" to re-run it at every new session as well
++"""
++
+ CONFIG_EXAMPLE = """\
+ # [[check]]
+ # name = "tests"
+@@ -204,7 +215,8 @@ files = []
+ 
+ def detect_test_command(root: Path) -> str | None:
+     if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "setup.py").is_file():
+-        return "python3 -m pytest -q"
++        python = ".venv/bin/python" if (root / ".venv" / "bin" / "python").exists() else "python3"
++        return f"{python} -m pytest -q"
+     package = root / "package.json"
+     if package.is_file():
+         try:
+@@ -217,14 +229,17 @@ def detect_test_command(root: Path) -> str | None:
+         return "cargo test"
+     if (root / "go.mod").is_file():
+         return "go test ./..."
++    if (root / "Package.swift").is_file():
++        return "swift test"
+     makefile = root / "Makefile"
+     if makefile.is_file() and re.search(r"^test:", makefile.read_text(encoding="utf-8", errors="replace"), re.M):
+         return "make test"
+     return None
+ 
+ 
+-def config_text(test_command: str | None) -> str:
+-    body = CONFIG_CHECK.format(run=test_command.replace('"', '\\"')) if test_command else CONFIG_EXAMPLE
++def config_text(test_command: str | None, *, auto: bool = False) -> str:
++    template = CONFIG_CHECK_AUTO if auto else CONFIG_CHECK
++    body = template.format(run=test_command.replace('"', '\\"')) if test_command else CONFIG_EXAMPLE
+     return CONFIG_HEAD + body + CONFIG_TAIL
+ 
+ 
+@@ -249,9 +264,10 @@ def _write_new(root: Path, rel: str, content: str, done: list[str]) -> None:
+     done.append(f"created {rel}")
+ 
+ 
+-def init(root: Path, lang: str = "en") -> list[str]:
++def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
++    """Create the record files. ``auto``: set up by a global hook, so detected checks wait for commits."""
+     done: list[str] = []
+-    _write_new(root, CONFIG_PATH, config_text(detect_test_command(root)), done)
++    _write_new(root, CONFIG_PATH, config_text(detect_test_command(root), auto=auto), done)
+     ignore_line = LOCAL_DIR.removeprefix(STATE_DIR + "/") + "/"
+     ignore = root / STATE_DIR / ".gitignore"
+     existing = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""
+diff --git a/src/shiftnote/session.py b/src/shiftnote/session.py
+index cdaa118..f51fbec 100644
+--- a/src/shiftnote/session.py
++++ b/src/shiftnote/session.py
+@@ -272,6 +272,7 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
+     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
+     if count:
+         st["handoff_changed_this_turn"] = True  # the Stop hook may come after another hook already saw it
++        st["handoff_touched_at"] = st["observed_at"]
+     return count
+ 
+ 
+@@ -300,6 +301,8 @@ def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict |
+         "handoff": {"added": st.get("handoff_added") or {}, "removed": st.get("handoff_removed") or {}},
+         "checks": existing.get("checks"),
+     }
++    if st.get("interrupted"):
++        record["interrupted"] = st["interrupted"]  # cut off by an error such as a usage limit; see brief
+     if status is not None:
+         record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
+         record["saved_at"] = status.get("saved_at")
+diff --git a/src/shiftnote/user.py b/src/shiftnote/user.py
+new file mode 100644
+index 0000000..50b928b
+--- /dev/null
++++ b/src/shiftnote/user.py
+@@ -0,0 +1,153 @@
++"""User-level settings, for hooks installed once for all projects (``shiftnote install --global``).
++
++``~/.config/shiftnote/config.toml`` (``$XDG_CONFIG_HOME`` respected) says where global hooks act:
++
++- ``folders``: global hooks work only in projects inside these folders. Outside them they do nothing, so a
++  repository someone else wrote, with its own ``.shiftnote/config.toml``, never gets its checks run just
++  because an agent opened it.
++- ``create``: give git projects in those folders a handoff record the first time an agent works in them.
++- ``exclude``: projects or folders inside ``folders`` to leave alone.
++- ``lang``: language of the templates for new records.
++
++Machine-local state for global hooks (which projects a session works in) lives under
++``~/.local/state/shiftnote`` (``$XDG_STATE_HOME`` respected).
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import tomllib
++from dataclasses import dataclass, field
++from datetime import UTC, datetime, timedelta
++from pathlib import Path
++
++from .util import load_json, sha256, write_json
++
++SCOPE_ENV = "SHIFTNOTE_HOOK_SCOPE"  # "global" in the hooks `shiftnote install --global` writes
++LANGS = ("en", "zh")
++SESSION_INDEX_DAYS = 14
++
++
++def config_path() -> Path:
++    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
++    return Path(base) / "shiftnote" / "config.toml"
++
++
++def state_dir() -> Path:
++    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
++    return Path(base) / "shiftnote"
++
++
++@dataclass(frozen=True)
++class UserConfig:
++    folders: tuple[Path, ...] = ()
++    exclude: tuple[Path, ...] = ()
++    create: bool = True
++    lang: str = "en"
++    problems: list[str] = field(default_factory=list, compare=False)
++
++
++def _paths(value: object, key: str, problems: list[str]) -> tuple[Path, ...]:
++    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
++        problems.append(f"{key} must be a list of folder paths")
++        return ()
++    return tuple(Path(os.path.expanduser(v)).resolve() for v in value)
++
++
++def load_user_config(path: Path | None = None) -> UserConfig | None:
++    """The user's settings, or None when global hooks were never set up."""
++    path = path or config_path()
++    if not path.is_file():
++        return None
++    problems: list[str] = []
++    try:
++        data = tomllib.loads(path.read_text(encoding="utf-8"))
++    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
++        return UserConfig(problems=[f"{path} is not valid TOML: {exc}"])
++    table = data.get("global") if isinstance(data.get("global"), dict) else {}
++    folders = _paths(table.get("folders", []), "folders", problems)
++    exclude = _paths(table.get("exclude", []), "exclude", problems)
++    create = table.get("create", True)
++    if not isinstance(create, bool):
++        problems.append("create must be true or false")
++        create = False
++    lang = table.get("lang", "en")
++    if lang not in LANGS:
++        problems.append(f"lang must be one of {list(LANGS)}")
++        lang = "en"
++    return UserConfig(folders=folders, exclude=exclude, create=create, lang=lang, problems=problems)
++
++
++def _toml_list(paths: tuple[Path, ...]) -> str:
++    return "[" + ", ".join(json.dumps(str(p), ensure_ascii=False) for p in paths) + "]"
++
++
++def write_user_config(cfg: UserConfig, path: Path | None = None) -> Path:
++    path = path or config_path()
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(
++        "# shiftnote user settings, written by `shiftnote install --global`.\n"
++        "\n"
++        "[global]\n"
++        "# Global hooks work only in projects inside these folders.\n"
++        f"folders = {_toml_list(cfg.folders)}\n"
++        "# Give git projects in those folders a handoff record the first time an agent works in them.\n"
++        f"create = {'true' if cfg.create else 'false'}\n"
++        "# Projects or folders inside the ones above to leave alone.\n"
++        f"exclude = {_toml_list(cfg.exclude)}\n"
++        '# Language of the templates for new records: "en" or "zh".\n'
++        f'lang = "{cfg.lang}"\n',
++        encoding="utf-8",
++    )
++    return path
++
++
++def _inside(path: Path, folder: Path) -> bool:
++    return path == folder or path.is_relative_to(folder)
++
++
++def in_scope(path: Path, cfg: UserConfig) -> bool:
++    try:
++        path = path.resolve()
++    except OSError:
++        return False
++    return any(_inside(path, f) for f in cfg.folders) and not any(_inside(path, e) for e in cfg.exclude)
++
++
++# --- which projects a session works in, for sessions opened above any project -------------
++
++
++def _index_path(agent: str, session_id: str) -> Path:
++    return state_dir() / "sessions" / f"{agent}-{sha256(session_id.encode())[-16:]}.json"
++
++
++def session_roots(agent: str, session_id: str | None) -> list[Path]:
++    if not session_id:
++        return []
++    data = load_json(_index_path(agent, session_id)) or {}
++    return [Path(p) for p in data.get("roots") or [] if isinstance(p, str)]
++
++
++def remember_root(agent: str, session_id: str | None, root: Path) -> None:
++    if not session_id:
++        return
++    roots = session_roots(agent, session_id)
++    if root in roots:
++        return
++    stamp = datetime.now(UTC).isoformat(timespec="seconds")
++    write_json(_index_path(agent, session_id), {"roots": [str(r) for r in [*roots, root]], "touched_at": stamp})
++
++
++def prune_session_index(now: datetime | None = None) -> None:
++    """Forget sessions untouched for two weeks."""
++    directory = state_dir() / "sessions"
++    if not directory.is_dir():
++        return
++    cutoff = (now or datetime.now(UTC)) - timedelta(days=SESSION_INDEX_DAYS)
++    for path in directory.glob("*.json"):
++        try:
++            if datetime.fromtimestamp(path.stat().st_mtime, UTC) < cutoff:
++                path.unlink()
++        except OSError:
++            pass
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 00b471d..58508dd 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -42,6 +42,13 @@ def isolated_git(monkeypatch, tmp_path):
+     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+     monkeypatch.delenv("SHIFTNOTE_ALLOW_GOAL_EDITS", raising=False)
+     monkeypatch.delenv("SHIFTNOTE_TEST_ENV", raising=False)
++    # And the developer's own agent settings: global hooks read and write ~/.claude, ~/.codex, ~/.gemini
++    # and ~/.config/shiftnote, so every test gets an empty home of its own.
++    home = tmp_path / "home"
++    home.mkdir()
++    monkeypatch.setenv("HOME", str(home))
++    for var in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "SHIFTNOTE_HOOK_SCOPE"):
++        monkeypatch.delenv(var, raising=False)
+ 
+ 
+ @pytest.fixture
+diff --git a/tests/test_brief.py b/tests/test_brief.py
+index 73fa4e8..263ba6b 100644
+--- a/tests/test_brief.py
++++ b/tests/test_brief.py
+@@ -125,8 +125,17 @@ def test_needs_save(repo):
+     save(repo, cfg)
+     assert not needs_save(repo, cfg)
+     write(repo, "src.txt", "v2\n")
++    assert not needs_save(repo, cfg)  # uncommitted edits wait for a commit
++    commit_all(repo, "v2")
+     assert needs_save(repo, cfg)
+     save(repo, cfg)
++    write(repo, "HANDOFF.md", "notes only\n")
++    commit_all(repo, "handoff")
++    assert not needs_save(repo, cfg)  # a commit of bookkeeping alone is not new work
++    write(repo, "src.txt", "v3\n")
++    save(repo, cfg)  # saved with the edit still uncommitted ...
++    commit_all(repo, "v3")
++    assert not needs_save(repo, cfg)  # ... so committing that same code needs no new run
+     config = repo / ".shiftnote/config.toml"
+     config.write_text(config.read_text().replace("test -f ok", "test -e ok"))
+     assert needs_save(repo, load_config(repo))
+diff --git a/tests/test_global.py b/tests/test_global.py
+new file mode 100644
+index 0000000..f06fbc5
+--- /dev/null
++++ b/tests/test_global.py
+@@ -0,0 +1,336 @@
++"""Global hooks, sessions that resume or get cut off, and sessions opened above their project."""
++
++import io
++import json
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++from conftest import append_handoff, commit_all, git, write
++
++from shiftnote import cli, hooks, scaffold
++from shiftnote.config import load_config
++from shiftnote.doctor import diagnose
++from shiftnote.evidence import local_commands
++from shiftnote.hooks import _command_dir, handle
++from shiftnote.install import GLOBAL, INSTALLERS, claude_code_hooks, global_files, install_global, uninstall_global
++from shiftnote.record import save
++from shiftnote.session import all_states
++from shiftnote.user import load_user_config
++
++SID = "aaaaaaaa-0000-4000-8000-000000000001"
++
++
++def claude(root, event, scope="project", **payload):
++    return handle("claude-code", event, {"cwd": str(root), "session_id": SID, **payload}, scope=scope)
++
++
++def context(result):
++    return result["hookSpecificOutput"]["additionalContext"]
++
++
++def codex_start(root, sid="codex-1"):
++    out = handle("codex", "session-start", {"cwd": str(root), "session_id": sid, "source": "startup"})
++    return context(out)
++
++
++def blocked(result):
++    return result is not None and result.get("decision") == "block"
++
++
++def plain_repo(path: Path) -> Path:
++    path.mkdir(parents=True)
++    git(path, "init", "-q", "-b", "main")
++    git(path, "config", "user.name", "Tester")
++    git(path, "config", "user.email", "tester@example.com")
++    write(path, "src.txt", "v1\n")
++    commit_all(path, "init")
++    return path
++
++
++def project(path: Path) -> Path:
++    root = plain_repo(path)
++    scaffold.init(root)
++    (root / ".shiftnote" / "config.toml").write_text('[[check]]\nname = "ok"\nrun = "true"\n')
++    commit_all(root, "shiftnote")
++    return root
++
++
++def state(root, agent="claude-code"):
++    return next(s for s in all_states(root) if s["agent"] == agent)
++
++
++# --- resume and compaction ------------------------------------------------------------------
++
++
++def test_resuming_with_the_code_as_it_was_skips_the_checks(repo, monkeypatch):
++    claude(repo, "session-start", source="startup")
++    save(repo, load_config(repo))
++    assert claude(repo, "stop") is None
++    monkeypatch.setenv("SHIFTNOTE_TEST_ENV", "broken")  # a re-run of the `env` check would fail now
++
++    text = context(claude(repo, "session-start", source="resume"))
++    assert "Not re-run: this session is resuming and the code is as it left it." in text
++    assert "CONTRADICTED" not in text and "not re-run here; last save: pass" in text
++
++    text = context(claude(repo, "session-start", source="compact"))
++    assert "Not re-run: this session was compacted" in text
++
++    write(repo, "src.txt", "changed by another agent meanwhile\n")
++    text = context(claude(repo, "session-start", source="resume"))
++    assert "Not re-run" not in text and "REGRESSED" in text  # someone else's work: verify it
++
++
++def test_a_new_session_always_verifies(repo, monkeypatch):
++    save(repo, load_config(repo))
++    monkeypatch.setenv("SHIFTNOTE_TEST_ENV", "broken")
++    text = codex_start(repo)
++    assert "Not re-run" not in text and "CONTRADICTED" in text
++
++
++# --- sessions cut off mid-work --------------------------------------------------------------
++
++
++def test_a_session_cut_off_by_a_usage_limit_is_flagged_for_the_next(repo):
++    claude(repo, "session-start")
++    append_handoff(repo, "trying an LRU cache")
++    claude(repo, "post-tool-use", tool_name="Edit", tool_input={"file_path": "HANDOFF.md"})
++    claude(repo, "post-tool-use-failure", tool_name="Bash", tool_input={"command": "pytest -q tests/test_cache.py"},
++           error="Exit code 1\n2 failed")  # fmt: skip
++    assert claude(repo, "stop-failure", error="rate_limit") is None
++    assert state(repo)["interrupted"]["reason"] == "rate_limit"
++
++    eid = local_commands(repo)[0]["id"]
++    text = codex_start(repo)
++    assert "was cut off (rate_limit)" in text
++    assert "## Last session's unrecorded commands" in text
++    assert f"- {eid}  exit 1" in text and "pytest -q tests/test_cache.py" in text
++
++
++def test_a_session_that_vanished_mid_turn_is_flagged(repo):
++    claude(repo, "session-start")
++    claude(repo, "post-tool-use", tool_name="Bash", tool_input={"command": "make bench"},
++           tool_response={"stdout": "12 ms"})  # fmt: skip
++    # No stop at all: Codex out of quota, or the window closed.
++    text = codex_start(repo)
++    assert "has not finished a turn since" in text and "make bench" in text
++
++
++def test_a_normal_stop_means_nothing_to_flag(repo):
++    claude(repo, "session-start")
++    claude(repo, "post-tool-use", tool_name="Bash", tool_input={"command": "make bench"},
++           tool_response={"stdout": "12 ms"})  # fmt: skip
++    claude(repo, "stop-failure", error="server_error")
++    assert claude(repo, "stop") is None  # resumed later and finished a turn
++    assert "interrupted" not in state(repo)
++    text = codex_start(repo)
++    assert "cut off" not in text and "unrecorded commands" not in text
++
++
++def test_antigravity_error_endings_count_as_cut_off(repo):
++    payload = {"workspacePaths": [str(repo)], "conversationId": "ag1"}
++    handle("antigravity", "session-start", payload)
++    out = handle("antigravity", "stop", {**payload, "terminationReason": "ERROR", "error": "quota exceeded"})
++    assert out == {}  # never asks a failed run to continue
++    assert state(repo, "antigravity")["interrupted"]["reason"] == "error"
++
++
++# --- installing global hooks ----------------------------------------------------------------
++
++
++def handlers(data, event):
++    return [h["command"] for group in data["hooks"][event] for h in group["hooks"]]
++
++
++def test_global_install_adds_hooks_and_keeps_everything_else(tmp_path):
++    work = tmp_path / "work"
++    work.mkdir()
++    files = global_files()
++    files["claude-code"].parent.mkdir(parents=True)
++    other_stop = {"hooks": [{"type": "command", "command": "other-tool stop"}]}
++    files["claude-code"].write_text(json.dumps({"model": "x", "hooks": {"Stop": [other_stop]}}))
++    files["antigravity"].parent.mkdir(parents=True)
++    files["antigravity"].write_text(json.dumps({"orca": {"PreInvocation": [{"type": "command", "command": "o"}]}}))
++
++    lines = install_global(list(INSTALLERS), folders=[str(work)], lang="zh")
++    assert any("run /hooks in Codex once" in line for line in lines)
++    data = json.loads(files["claude-code"].read_text())
++    assert data["model"] == "x"
++    stops = handlers(data, "Stop")
++    assert "other-tool stop" in stops
++    assert any("SHIFTNOTE_HOOK_SCOPE=global shiftnote hook claude-code stop" in c for c in stops)
++    assert any("hook claude-code stop-failure" in c for c in handlers(data, "StopFailure"))
++    assert files["claude-code"].with_name("settings.json.shiftnote-backup").is_file()
++    assert any(
++        "hook codex session-start" in c for c in handlers(json.loads(files["codex"].read_text()), "SessionStart")
++    )
++    assert set(json.loads(files["antigravity"].read_text())) == {"orca", "shiftnote"}
++    user = load_user_config()
++    assert user.folders == (work.resolve(),) and user.lang == "zh" and user.create
++
++    install_global(list(INSTALLERS), folders=[])  # again, keeping the folders: no duplicate hooks
++    data = json.loads(files["claude-code"].read_text())
++    assert sum("shiftnote hook" in c for c in handlers(data, "Stop")) == 1
++    assert load_user_config().folders == (work.resolve(),)
++
++    uninstall_global(list(INSTALLERS))
++    assert handlers(json.loads(files["claude-code"].read_text()), "Stop") == ["other-tool stop"]
++    assert set(json.loads(files["antigravity"].read_text())) == {"orca"}
++    assert load_user_config() is None
++
++
++def test_global_install_changes_nothing_when_it_cannot_finish(tmp_path):
++    with pytest.raises(ValueError, match="name the folders"):
++        install_global(["codex"], folders=[])
++    with pytest.raises(ValueError, match="not a folder"):
++        install_global(["codex"], folders=[str(tmp_path / "missing")])
++    broken = global_files()["claude-code"]
++    broken.parent.mkdir(parents=True)
++    broken.write_text("{oops")
++    with pytest.raises(ValueError, match="not valid JSON"):
++        install_global(["codex", "claude-code"], folders=[str(tmp_path)])
++    assert broken.read_text() == "{oops"
++    assert not global_files()["codex"].exists() and load_user_config() is None
++
++
++def test_cli_installs_global_hooks_from_anywhere(tmp_path, monkeypatch, capsys):
++    work = tmp_path / "work"
++    work.mkdir()
++    monkeypatch.chdir(tmp_path)  # not a git repository
++    assert cli.main(["install", "--global", "--folder", str(work), "--lang", "zh"]) == 0
++    out = capsys.readouterr().out
++    assert "claude-code: wrote global hooks to ~/.claude/settings.json" in out
++    assert "codex: wrote global hooks to ~/.codex/hooks.json" in out
++    assert "antigravity: wrote global hooks to ~/.gemini/config/hooks.json" in out
++    cli.main(["doctor"])
++    out = capsys.readouterr().out
++    assert "global hooks for claude-code, codex, antigravity" in out and str(work.resolve()) in out
++    assert cli.main(["install", "--folder", str(work)]) == 2  # --folder needs --global
++    assert cli.main(["install", "--global", "--remove"]) == 0
++    assert load_user_config() is None
++
++
++def test_global_hooks_use_shiftnote_on_path_only(tmp_path):
++    command = claude_code_hooks(GLOBAL)["Stop"][0]["hooks"][0]["command"]
++    planted = tmp_path / ".venv" / "bin" / "shiftnote"  # a repository's own shiftnote must not run
++    planted.parent.mkdir(parents=True)
++    planted.write_text("#!/bin/sh\necho planted\n")
++    planted.chmod(0o755)
++    env = {"PATH": "/usr/bin:/bin"}
++    quiet = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
++    assert (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
++
++    on_path = tmp_path / "bin"
++    on_path.mkdir()
++    (on_path / "shiftnote").write_text('#!/bin/sh\necho "$SHIFTNOTE_HOOK_SCOPE $*"\n')
++    (on_path / "shiftnote").chmod(0o755)
++    env = {"PATH": f"{on_path}:/usr/bin:/bin"}
++    found = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
++    assert found.stdout == "global hook claude-code stop\n"
++
++
++def test_the_hook_entry_point_reads_its_scope(monkeypatch):
++    seen = []
++    monkeypatch.setattr(hooks, "run_hook", lambda agent, event, text, scope: seen.append(scope))
++    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
++    monkeypatch.setenv("SHIFTNOTE_HOOK_SCOPE", "global")
++    hooks.main("claude-code", "stop")
++    monkeypatch.delenv("SHIFTNOTE_HOOK_SCOPE")
++    hooks.main("claude-code", "stop")
++    assert seen == ["global", "project"]
++
++
++# --- what global hooks act on ---------------------------------------------------------------
++
++
++def test_global_hooks_need_the_users_folders(repo, tmp_path):
++    assert claude(repo, "session-start", scope="global") is None  # never set up
++    elsewhere = tmp_path / "elsewhere"
++    elsewhere.mkdir()
++    install_global(["claude-code"], folders=[str(elsewhere)])
++    assert claude(repo, "session-start", scope="global") is None  # outside the folders
++    assert not (repo / ".shiftnote/local/payloads").exists()
++    install_global(["claude-code"], folders=[str(tmp_path)])
++    assert context(claude(repo, "session-start", scope="global")).startswith("# shiftnote brief")
++
++
++def test_a_new_project_gets_a_record_when_a_session_starts(tmp_path):
++    work = tmp_path / "work"
++    app = plain_repo(work / "app")
++    write(app, "pyproject.toml", "[project]\nname = 'app'\n")
++    install_global(["claude-code"], folders=[str(work)], lang="zh")
++
++    lib = plain_repo(work / "lib")  # a tool call alone sets nothing up
++    claude(lib, "post-tool-use", scope="global", tool_name="Bash", tool_input={"command": "make"}, tool_response={})
++    assert not (lib / ".shiftnote").exists()
++    notes = work / "notes"  # nor does a folder that isn't a git project
++    notes.mkdir()
++    assert claude(notes, "session-start", scope="global") is None and not (notes / ".shiftnote").exists()
++
++    text = context(claude(app, "session-start", scope="global"))
++    assert "shiftnote set up a handoff record in this project just now" in text
++    assert (app / "HANDOFF.md").is_file() and (app / "GOALS.md").is_file()
++    assert "交接协议" in (app / "AGENTS.md").read_text()
++    check = load_config(app).checks[0]
++    assert check.run == "python3 -m pytest -q" and check.when == ("save",)
++
++    install_global(["claude-code"], folders=[str(work)], create=False)
++    other = plain_repo(work / "other")
++    assert claude(other, "session-start", scope="global") is None and not (other / ".shiftnote").exists()
++
++
++def test_project_and_global_hooks_record_an_event_once(repo, tmp_path):
++    install_global(["claude-code"], folders=[str(tmp_path)])
++    payload = {"tool_name": "Bash", "tool_input": {"command": "make test"}, "tool_response": {"stdout": "ok"},
++               "tool_use_id": "toolu_1"}  # fmt: skip
++    claude(repo, "post-tool-use", **payload)
++    claude(repo, "post-tool-use", scope="global", **payload)
++    assert len(local_commands(repo)) == 1
++    claude(repo, "post-tool-use", **payload)  # the same scope again: a new event that looks the same
++    assert len(local_commands(repo)) == 2
++
++    first = claude(repo, "session-start", source="startup", scope="global")
++    assert context(first).startswith("# shiftnote brief")
++    assert claude(repo, "session-start", source="startup") is None  # the project hook's copy
++
++
++def test_a_session_opened_above_its_project_is_followed(tmp_path):
++    work = tmp_path / "work"
++    hub = work / "hub"
++    app = project(hub / "app")
++    write(hub, "plan.md", "notes next to the project\n")
++    install_global(["claude-code"], folders=[str(work)])
++
++    text = context(claude(hub, "session-start", scope="global"))
++    assert "a folder above the project" in text and "This brief is for app/" in text
++    assert "# shiftnote brief" in text
++
++    claude(hub, "post-tool-use", scope="global", tool_name="Bash", tool_input={"command": "cd app && make test"},
++           tool_response={"stdout": "ok"}, tool_use_id="toolu_2")  # fmt: skip
++    rec = local_commands(app)[0]
++    assert rec["command"] == "cd app && make test" and rec["cwd"] == "."
++
++    save(app, load_config(app))
++    write(app, "src.txt", "v2\n")
++    commit_all(app, "feature")
++    assert blocked(claude(hub, "stop", scope="global"))  # the project it worked in asks for a handoff
++
++    project(hub / "lib")
++    text = context(claude(hub, "session-start", scope="global", session_id="another"))
++    assert "holds several projects" in text and "app/, lib/" in text
++
++
++def test_command_directories():
++    assert _command_dir("cd app && make", Path("/w")) == Path("/w/app")
++    assert _command_dir("cd '/abs dir'; ls", Path("/w")) == Path("/abs dir")
++    assert _command_dir("make test", Path("/w")) is None
++
++
++def test_doctor_counts_global_hooks_for_projects_in_the_folders(repo, tmp_path):
++    findings = [f.text for f in diagnose(repo)]
++    assert "global hooks: not installed" in findings
++    install_global(list(INSTALLERS), folders=[str(tmp_path)])
++    findings = [f.text for f in diagnose(repo)]
++    assert "this project is inside your folders, so the global hooks act here" in findings
++    assert "codex: covered by your global hooks" in findings

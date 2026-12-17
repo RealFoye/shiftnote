@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "key": "20261217-162214-claude-code-8218dba905d2",
+  "agent": "claude-code",
+  "session_id": "bab77ecf-1aa6-4e39-bc39-8eee48504123",
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "started_at": "2026-12-17T16:22:14.059+00:00",
+  "last_seen_at": "2026-12-17T17:04:10+00:00",
+  "start_commit": "aa687864e19dedce446937963ae835702bf00c95",
+  "end_commit": "016c9b0855c791426ed44f5656c758b163c4febd",
+  "commits": [
+    {
+      "sha": "016c9b0855c791426ed44f5656c758b163c4febd",
+      "subject": "Install once for all projects, and stop making agents wait for the tests"
+    }
+  ],
+  "handoff": {
+    "added": {
+      "decisions": [
+        "- 2026-12-18 全局安装：hook 写进三家的用户设置，只在作者指定的文件夹里生效（作者定 ~/Desktop）；新 git 项目在会话开始时自动建记录。用户拍板（\"可以的\"），同时要求把提速和被打断提示一起做完、推到 GitHub。",
+        "- 2026-12-18 存档只在有新提交时跑检查；恢复会话（代码和它离开时一样）、压缩上下文后不重跑开工检查。agent 提议，作者看过代价后同意。理由和实测见 docs/design.zh-CN.md 的 v0.3 修订。代价：不再记录\"未提交的代码当时测试通过\"。",
+        "- 2026-12-18 全局 hook 只认 PATH 上的 shiftnote，不回退到项目的 `.venv/bin/shiftnote`；自动建记录时猜出的检查设成 `when = [\"save\"]`；在上层文件夹里不自动建记录。agent 决定。理由：全局 hook 对作者打开的每个仓库都生效，回退到 `.venv` 或开工就跑检查，等于克隆一个别人的仓库就会执行它的代码；上层文件夹里分不清哪个子文件夹是作者的项目。",
+        "- 2026-12-18 项目 hook 和全局 hook 同时装时，用 `.shiftnote/local/events/` 里的标记去重（同一 agent、事件、输入，30 秒内另一种 hook 已经处理过就跳过），不删项目里的 hook。agent 决定。理由：项目 hook 是提交给协作者的；Codex 文档写明同一事件在多个文件里注册会各执行一次。"
+      ],
+      "rejected": [
+        "- 迁移时自动删掉项目里已提交的 hook，只留全局的。agent 最初提议，自己否决。理由：会删掉协作者靠的配置；改用去重。",
+        "- 检查放到后台跑，不让 agent 等。agent 否决。理由：后台跑时 agent 可能已经在改下一轮代码，结果对不上是哪一版代码测的。",
+        "- 全局 hook 在作者所有文件夹里生效（不设范围）。agent 否决。理由：克隆来的仓库里的 `.shiftnote/config.toml` 检查命令会被自动执行。"
+      ],
+      "dead_ends": [
+        "- Claude Code 因额度用完等接口错误结束一轮时，触发的是 `StopFailure` 而不是 `Stop`，旧版在这一刻什么都不做。现在监听它；Codex 没有对应事件，靠下一个会话发现\"上次正常收工后还跑过命令\"。",
+        "- 写测试时发现两处小问题，已修：`cd '/带 空格'; ...` 这种带引号的路径认不出来；同一秒里先更新交接、后跑的命令，会被当成\"更新之前\"的命令漏掉（时间只精确到秒，比较改成 >=）。修复后全量 [ev-1e1c54]。",
+        "- 每次用 shiftnote 都很慢，原因找到了：工具调用时 hook 只要 0.06–0.17 秒，但开会话（包括恢复、压缩后）和改过任何文件（哪怕一行文档）后结束一轮，都要同步跑整套测试，约 40 秒。改法见\"决策\"。在本仓库的副本里对比 aa68786 和 016c9b0 的 hook [ev-35dde0]：改文档后结束一轮 41.4 → 0.2 秒，恢复会话（代码没变）43.4 → 0.3 秒，压缩后接着干 40.0 → 0.3 秒。",
+        "- 存档时隐私检查拦下了 5 条刚被引用的证据：排查慢的原因和另一个项目时跑的命令，输出里有作者的本机路径和那个项目的文件名。已改成不引用，并删掉了 save 刚生成、还没提交的这 5 个证据文件。在公开仓库的 HANDOFF 里，不要引用在别的项目里跑的命令。"
+      ],
+      "findings": [
+        "- 2026-12-18 在临时 HOME 里走了一遍全局安装：install、doctor（PASS）、真实 hook 命令开会话后自动建记录、项目里的 doctor 显示\"covered by your global hooks\"。临时目录已删。",
+        "- 2026-12-17 作者在另一个项目里要一直提醒 agent 用 shiftnote，原因查清了：那两天的 13 个 Codex 会话都开在项目的上层文件夹（不是 git 仓库，里面放着几个项目和交接文档），hook 和 AGENTS.md 都在项目里，所以都没生效：项目里没有 hook 记下的命令，也没有 Codex 的 hook 记录；那几个会话的记录是 agent 照交接提示手动跑 `shiftnote brief --agent codex` 留下的。开在项目里的会话能自动拿到简报。全局 hook 的上层文件夹支持就是为这个场景做的。这次排查的输出有作者的本机路径和那个项目的内容，没有作为证据放进仓库。"
+      ],
+      "blockers": [
+        "- 0.3.0 的改动（全局 hook、提速、被打断提示）只用录下来的 hook 输入测过，还没装到作者电脑上，也没在三家真实应用里跑过。装全局 hook 要改作者的 `~/.claude`、`~/.codex`、`~/.gemini` 配置，要先问作者。",
+        "- 2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。"
+      ],
+      "next": [
+        "- 发布 0.3.0 到 PyPI（推 `v0.3.0` 标签，先问作者）。CHANGELOG 里 0.3.0 现在标的是 unreleased。",
+        "- 全局 hook 会不会和作者已有的 Orca 等 hook 互相影响，要在真实应用里看一次（测试里保留了别的工具的 hook）。",
+        "- 作者同意后在本机装全局 hook：用仓库代码升级 `~/.local` 里的 shiftnote（PyPI 上还是 0.2.0），`shiftnote install --global --folder ~/Desktop --lang zh`，作者在 Codex 里 `/hooks` 确认一次。然后开新会话实测三件事：在上面那个项目的上层文件夹里开的会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。",
+        "- 可以考虑：`shiftnote save` 把本机命令转成仓库证据之前，先扫一遍家目录路径和邮箱并提醒（这次是靠测试里的隐私检查才发现）。"
+      ]
+    },
+    "removed": {
+      "blockers": [
+        "- 没有卡点。2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。"
+      ]
+    }
+  },
+  "checks": {
+    "tests": "pass",
+    "lint": "pass"
+  },
+  "saved_at": "2026-12-17T17:04:10+00:00"
+}

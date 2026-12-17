@@ -7,10 +7,14 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-10T05:14:13.929+00:00",
-  "last_seen_at": "2026-12-15T10:20:25+00:00",
+  "last_seen_at": "2026-12-17T16:10:01+00:00",
   "start_commit": "f4904871250d62ca4d6464e381abe04e5f20aeb0",
-  "end_commit": "cb518a2eff50605897f6b551c3489b48af4d56a8",
+  "end_commit": "aa687864e19dedce446937963ae835702bf00c95",
   "commits": [
+    {
+      "sha": "aa687864e19dedce446937963ae835702bf00c95",
+      "subject": "Install from PyPI now that 0.2.0 is published"
+    },
     {
       "sha": "cb518a2eff50605897f6b551c3489b48af4d56a8",
       "subject": "Prepare the first release: PyPI metadata and a publish workflow"
