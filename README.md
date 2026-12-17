@@ -13,14 +13,14 @@ A project now passes between Claude Code, Codex and Antigravity, and between Cla
 - **Whether a claim holds.** "Tried bcrypt, too slow": is that true? On what code?
 - **Who did what.** Which agent and which model made a change, agreed to something or rejected it. A human reviewer can't tell.
 
-Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks.
+Reminding every agent to "write a handoff note" by hand doesn't last, so shiftnote does it automatically through each agent's hooks. Install it once on your computer and every project in the folders you name is covered: no setup per project, nothing to tell the agent.
 
 ## Install it with your agent
 
-Copy this to Claude Code, Codex, Antigravity or another coding agent, opened in the project you want to set up:
+Copy this to Claude Code, Codex, Antigravity or another coding agent:
 
 ```text
-Set up shiftnote (https://github.com/RealFoye/shiftnote) in this project.
+Set up shiftnote (https://github.com/RealFoye/shiftnote) on this computer.
 First read docs/AGENT_START.md in that repository and follow it step by step.
 Before you install or change anything, ask me what it asks you to ask, and tell me your plan.
 When you're done, run `shiftnote doctor`, tell me whether it says PASS,
@@ -41,9 +41,10 @@ The agent's instructions are in [docs/AGENT_START.md](https://github.com/RealFoy
 
 What the hooks do automatically:
 
-- **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious.
+- **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious. A session that resumes with the code as it left it, or carries on after its context was compacted, skips the re-run: there is no handoff to verify.
 - **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
-- **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them.
+- **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them. If the turn committed work, the checks run and their result is saved with that commit. Edits not yet committed wait for their commit, so ordinary turns end without running the test suite.
+- **Cut off mid-work:** when a turn ends on an error such as a usage limit (Claude Code and Antigravity report it), or a session stops mid-turn without a word (Codex), the next session's brief says its last steps may be missing from `HANDOFF.md` and lists the commands it ran after its last update. Switching to another agent when one runs out of quota loses less.
 - **Attribution:** whenever an agent's hook fires, the handoff entries and commits that appeared since any session last looked are credited to that session, as long as they could be its work: they appeared while it was at work, and no other session's record already claims them. Agents working side by side don't take each other's credit. Changes made before a session starts (say, by you), work done while it sat idle, and commits a merge brings in are credited to no one, or stay with the session that made them. Agents never sign their own work; git commits stay authored by you.
 
 ## What the next agent sees
@@ -91,8 +92,26 @@ The brief also flags these:
 
 Requires Python 3.11+ and git. No other dependencies.
 
+### Once for all your projects
+
 ```bash
-pipx install shiftnote          # or: pip install shiftnote
+pipx install shiftnote          # or: pip install --user shiftnote
+shiftnote install --global --folder ~/Projects   # --lang zh for Chinese templates
+```
+
+This writes hooks into each agent's user settings (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, keeping a backup of each) and your choices into `~/.config/shiftnote/config.toml`. From then on, in every git project inside the folders you named:
+
+- The first agent session there sets up the record: `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. The brief tells the agent, so it tells you. The test command shiftnote guesses runs when work is committed, not at every session start.
+- Every session gets the brief, its commands are recorded, and its stops are handled. Nothing to install per project.
+- A session opened in a folder above a project, say one holding several projects and your notes, gets that project's brief and is followed into the project it works in.
+
+Projects outside those folders are left alone, and so are folders listed under `exclude`: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. To undo: `shiftnote install --global --remove`. Global hooks need shiftnote 0.3.0 or later on PATH.
+
+### One project, for everyone who works on it
+
+Project hooks are committed with the project, so collaborators get them too:
+
+```bash
 cd your-project
 shiftnote init                  # --lang zh for Chinese templates
 ```
@@ -122,7 +141,9 @@ After that, each person sets things up once, and the hooks load by themselves fr
 | Codex | trust the project, then trust the shiftnote hooks in `/hooks`; Codex asks again whenever the hooks change |
 | Antigravity | none needed in our runs |
 
-Run `shiftnote doctor` to check the setup. It reports what is missing and whether each agent's hooks have actually fired on this machine, for example that Codex is skipping hooks it hasn't been told to trust yet.
+Project hooks and global hooks can both be installed: each event is handled once, by whichever hook gets it first.
+
+Run `shiftnote doctor` to check the setup. It reports what is missing and whether each agent's hooks have actually fired on this machine, for example that Codex is skipping hooks it hasn't been told to trust yet. Outside a project, it checks the global hooks.
 
 Other agents (Cursor and so on) follow the protocol block that `init` writes into `AGENTS.md`. They identify themselves with `shiftnote brief --agent cursor --model gpt-5.2` and record evidence with `shiftnote run -- <command>`.
 
@@ -136,8 +157,9 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote rerun <id>` | Re-run the command behind an evidence ID and compare the result |
 | `shiftnote save` | Keep cited evidence, record check results and this session's attribution |
 | `shiftnote review [--agent NAME] [--model NAME] [--last N] [--since DATE]` | Who did what, session by session. `--agent` and `--model` match recorded names exactly. |
-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks (`--local`: this machine only, not for committing) |
-| `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | Install hooks in this project (`--local`: this machine only, not for committing) |
+| `shiftnote install --global --folder DIR [--lang zh] [--no-create]` | Install hooks once, in each agent's user settings, for every project inside DIR. `--remove` undoes it |
+| `shiftnote doctor` | Check the setup, and whether each agent's hooks actually fire here. Outside a project: the global hooks |
 | `shiftnote check` | Run every configured check once, including brief-only checks, and verify the goal lock if on. Non-zero exit on problems, for CI. |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 
@@ -164,6 +186,10 @@ Checked against each agent's hook documentation, then run for real with all thre
 | Model name | from SessionStart or the transcript | in every hook | in every hook |
 | Handoff reminder before stopping | yes | yes | yes |
 | Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
+| Turn cut off by an error, e.g. a usage limit | yes (`StopFailure`) | no hook event; the next brief notices the unfinished turn | yes (`Stop` with an error reason) |
+| Global hooks, once for all projects | `~/.claude/settings.json` | `~/.codex/hooks.json`, trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
+
+Global hooks, the resume and compaction rules and the cut-off notice were added on 2026-12-18 and are tested with recorded hook payloads. They haven't run in the real apps yet.
 
 ## Configuration
 
@@ -185,6 +211,19 @@ lock = false                   # true: GOALS.md, checks and [protect] files need
 files = []                     # with the lock on: e.g. ["tests/acceptance/*"]
 ```
 
+Checks that a global hook guessed when it set up a project have `when = ["save"]`: they run when work is committed, not at every session start. Add `"brief"` once you've checked the command.
+
+Your own settings, written by `shiftnote install --global`:
+
+```toml
+# ~/.config/shiftnote/config.toml
+[global]
+folders = ["~/Projects"]       # global hooks act only on projects in here
+create = true                  # new git projects here get a record when a session starts
+exclude = []                   # projects or folders in there to leave alone
+lang = "en"                    # templates for new records: "en" or "zh"
+```
+
 The **goal lock** is optional. With it on, agents can only *propose* goal changes. Editing `GOALS.md`, the checks, or a protected test (weakening a test to make it pass) is flagged until a human approves it.
 
 ## Privacy
@@ -192,6 +231,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 - The raw command log stays in `.shiftnote/local/`, which is git-ignored.
 - Only evidence that `HANDOFF.md` cites, or that you record with `shiftnote run`, goes into the repo.
 - Common credential formats are redacted from commands and output before they are written.
+- Global hooks also keep, on this machine only, which projects a session opened above them worked in (`~/.local/state/shiftnote/`).
 - Still, review `.shiftnote/evidence/` before pushing a public repository.
 
 ## What it is not
@@ -203,7 +243,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 ## Status
 
-Alpha (v0.2).
+Alpha (v0.3).
 
 **Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
 

@@ -272,6 +272,7 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
     if count:
         st["handoff_changed_this_turn"] = True  # the Stop hook may come after another hook already saw it
+        st["handoff_touched_at"] = st["observed_at"]
     return count
 
 
@@ -300,6 +301,8 @@ def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict | 
         "handoff": {"added": st.get("handoff_added") or {}, "removed": st.get("handoff_removed") or {}},
         "checks": existing.get("checks"),
     }
+    if st.get("interrupted"):
+        record["interrupted"] = st["interrupted"]  # cut off by an error such as a usage limit; see brief
     if status is not None:
         record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
         record["saved_at"] = status.get("saved_at")

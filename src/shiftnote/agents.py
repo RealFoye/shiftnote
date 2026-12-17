@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-EVENTS = ("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop")
+EVENTS = ("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop", "stop-failure")
 
 
 @dataclass
@@ -31,6 +31,8 @@ class HookInput:
     output: str = ""
     stop_active: bool = False  # this stop already follows a hook-requested continuation
     may_continue: bool = True  # False when asking the agent to continue would be wrong (e.g. user cancelled)
+    source: str | None = None  # why the session started: startup, resume, clear, compact or fork
+    error: str | None = None  # the turn ended on an error, e.g. a rate or usage limit (rate_limit)
 
 
 def _str(value: object) -> str | None:
@@ -230,7 +232,11 @@ class ClaudeCode(Adapter):
             model=_str(payload.get("model")),
             transcript_path=_str(payload.get("transcript_path")),
             stop_active=bool(payload.get("stop_hook_active")),
+            source=_str(payload.get("source")),
         )
+        if event == "stop-failure":  # StopFailure: the turn ended on an API error, such as a usage limit
+            inp.error = _str(payload.get("error")) or "unknown"
+            inp.may_continue = False
         tool, args = payload.get("tool_name"), payload.get("tool_input") or {}
         if tool in self.edit_tools:
             inp.tool_kind = "edit"
@@ -243,7 +249,7 @@ class ClaudeCode(Adapter):
                 error = _text(payload.get("error"))
                 inp.exit_code = None if payload.get("is_interrupt") else _exit_from_text(error.split("\n", 1)[0])
                 inp.output = error
-        if event == "stop" and not inp.model:
+        if event in ("stop", "stop-failure") and not inp.model:
             inp.model = model_from_transcript(inp.transcript_path)
         return inp
 
@@ -261,6 +267,7 @@ class Codex(Adapter):
             model=_str(payload.get("model")),
             transcript_path=_str(payload.get("transcript_path")),
             stop_active=bool(payload.get("stop_hook_active")),
+            source=_str(payload.get("source")),
         )
         tool, args = payload.get("tool_name"), payload.get("tool_input") or {}
         if tool in self.edit_tools:
@@ -274,6 +281,10 @@ class Codex(Adapter):
                 if inp.exit_code is None:
                     inp.exit_code = codex_exit_from_rollout(inp.transcript_path, _str(payload.get("tool_use_id")))
         return inp
+
+
+# Stop reasons that mean the run was cut off rather than finished (antigravity.google/docs/hooks).
+ANTIGRAVITY_ERRORS = {"ERROR", "MAX_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"}
 
 
 class Antigravity(Adapter):
@@ -294,6 +305,8 @@ class Antigravity(Adapter):
             stop_active=bool(payload.get("continuationActive")),
             may_continue=reason in (None, "", "NO_TOOL_CALL") and payload.get("fullyIdle") is not False,
         )
+        if event == "stop" and reason in ANTIGRAVITY_ERRORS:
+            inp.error = reason.lower()  # e.g. "error" (with the message in "error"), "max_token_budget_exceeded"
         call = payload.get("toolCall") or {}
         tool, args = call.get("name"), call.get("args") or {}
         if tool in self.edit_tools:

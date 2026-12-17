@@ -14,8 +14,9 @@ from pathlib import Path
 
 from . import gitutil
 from .config import AGENTS_PATH, LOCAL_DIR, STATE_DIR, ConfigError, load_config
-from .install import VENV_SHIFTNOTE
+from .install import VENV_SHIFTNOTE, global_files, is_global_hook
 from .scaffold import BLOCK_START
+from .user import config_path, in_scope, load_user_config
 
 PAYLOADS = f"{LOCAL_DIR}/payloads"
 
@@ -53,12 +54,15 @@ def _mtime(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, UTC)
 
 
-def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
+def _agent(root: Path, agent: str, tracked: set[str], covered: bool) -> list[Finding]:
     configs = [rel for rel in AGENT_CONFIGS[agent] if (root / rel).is_file()
                and f"shiftnote hook {agent}" in (root / rel).read_text(encoding="utf-8", errors="replace")]  # fmt: skip
-    if not configs:
-        return [Finding("off", f"{agent}: hooks not installed", f"shiftnote install {agent}")]
     found: list[Finding] = []
+    if not configs and not covered:
+        return [Finding("off", f"{agent}: hooks not installed", f"shiftnote install {agent}, or --global")]
+    if not configs:
+        found.append(Finding("ok", f"{agent}: covered by your global hooks"))
+        return found + _fired(root, agent, [])
     for rel in configs:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
         local = " -m shiftnote hook " in text
@@ -70,6 +74,11 @@ def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
     if len(configs) > 1:
         found.append(Finding("warn", f"{agent}: installed in {' and '.join(configs)}, so every event runs twice",
                              f"remove the shiftnote hooks from {configs[-1]}"))  # fmt: skip
+    return found + _fired(root, agent, configs)
+
+
+def _fired(root: Path, agent: str, configs: list[str]) -> list[Finding]:
+    found: list[Finding] = []
     payloads = sorted((root / PAYLOADS).glob(f"{agent}-*.json"), key=lambda p: p.stat().st_mtime)
     if not payloads:
         found.append(Finding("warn", f"{agent}: hooks installed but never fired here", NEVER_FIRED_FIX[agent]))
@@ -77,15 +86,61 @@ def _agent(root: Path, agent: str, tracked: set[str]) -> list[Finding]:
     last = _mtime(payloads[-1])
     events = ", ".join(sorted(p.stem.removeprefix(f"{agent}-") for p in payloads))
     found.append(Finding("ok", f"{agent}: last hook call {_ago(last)} (seen: {events})"))
-    changed = max(_mtime(root / rel) for rel in configs)
+    changed = max((_mtime(root / rel) for rel in configs), default=last)
     if agent == "codex" and changed > last:
         found.append(Finding("warn", "codex: the hooks changed after they last fired; Codex skips changed hooks "
                              "until you trust them again", NEVER_FIRED_FIX["codex"]))  # fmt: skip
     return found
 
 
-def diagnose(root: Path) -> list[Finding]:
-    findings: list[Finding] = []
+def _global(root: Path | None) -> tuple[list[Finding], set[str]]:
+    """Findings about the global hooks, and the agents they cover in this project."""
+    user = load_user_config()
+    files = global_files()
+    installed = []
+    for agent, path in files.items():
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if any(is_global_hook(line) for line in text.splitlines() if f"hook {agent} " in line):
+            installed.append(agent)
+    if user is None and not installed:
+        return [Finding("off", "global hooks: not installed", "shiftnote install --global --folder <dir>")], set()
+    found: list[Finding] = []
+    if user is None:
+        found.append(Finding("fail", f"global hooks installed for {', '.join(installed)}, but {config_path()} is "
+                             "missing, so they do nothing", "shiftnote install --global --folder <dir>"))  # fmt: skip
+        return found, set()
+    if user.problems:
+        found.append(Finding("fail", f"{config_path()}: {'; '.join(user.problems)}", "fix that file"))
+        return found, set()
+    folders = ", ".join(str(f) for f in user.folders) or "none"
+    found.append(Finding("ok", f"global hooks for {', '.join(installed) or 'no agent'}; folders: {folders}"
+                         + ("; new projects get a record" if user.create else "")))  # fmt: skip
+    missing = [a for a in files if a not in installed]
+    if missing:
+        found.append(Finding("off", f"global hooks not installed for {', '.join(missing)}",
+                             "shiftnote install --global"))  # fmt: skip
+    if installed and not shutil.which("shiftnote"):
+        found.append(Finding("fail", "shiftnote is not on PATH, so the global hooks do nothing",
+                             "pipx install shiftnote (or pip install --user) and put its folder on PATH"))  # fmt: skip
+    if root is None:
+        return found, set()
+    if in_scope(root, user):
+        found.append(Finding("ok", "this project is inside your folders, so the global hooks act here"))
+        return found, set(installed)
+    fix = "add its folder with shiftnote install --global --folder <dir>, or install project hooks"
+    found.append(Finding("off", "this project is outside your folders: global hooks leave it alone", fix))
+    return found, set()
+
+
+def diagnose(root: Path | None, *, initialized: bool = True) -> list[Finding]:
+    """Findings for a project, or for the global hooks alone when ``root`` is None."""
+    findings, covered = _global(root)
+    if root is None:
+        return findings
+    if not initialized:
+        findings.append(Finding("warn", "this repository has no handoff record yet",
+                                "start an agent session here (inside your folders) or run shiftnote init"))  # fmt: skip
+        return findings
     on_path = shutil.which("shiftnote")
     if on_path:
         findings.append(Finding("ok", f"shiftnote found on PATH: {on_path}"))
@@ -122,7 +177,7 @@ def diagnose(root: Path) -> list[Finding]:
 
     tracked = set(gitutil.list_files(root, staged=True))
     for agent in AGENT_CONFIGS:
-        findings += _agent(root, agent, tracked)
+        findings += _agent(root, agent, tracked, agent in covered)
     if any(f.text.startswith("claude-code: hooks in") for f in findings):
         claude_md = root / "CLAUDE.md"
         if not (claude_md.is_file() and "@AGENTS.md" in claude_md.read_text(encoding="utf-8", errors="replace")):

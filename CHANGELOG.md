@@ -2,6 +2,43 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 (unreleased)
+
+Install once for all projects, and less waiting.
+
+### Install once, for every project
+
+- `shiftnote install --global --folder DIR [--lang zh] [--no-create]` writes hooks into each agent's user
+  settings (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`, keeping a backup of
+  each) and the user's choices into `~/.config/shiftnote/config.toml`. `--remove` undoes it.
+- Global hooks act only on git projects inside the named folders. Outside them they do nothing, so a repository
+  someone else wrote never gets its checks run just because an agent opened it. Folders can be excluded.
+- A project there gets its record the first time an agent session starts in it. The brief says so, and the test
+  command shiftnote guesses (now also `swift test`, and the project's own `.venv` for Python) runs when work is
+  committed, not at every session start.
+- A session opened in a folder above a project (one holding several projects and notes, say) gets that project's
+  brief, and its edits, commands and stops are handled in the project they touch.
+- With project hooks and global hooks both installed, each event is handled once.
+- `shiftnote doctor` reports the global hooks, and works outside a project.
+
+### Less waiting
+
+- The checks run at the end of a turn only when work was committed. Before, any uncommitted edit made the Stop
+  hook run the whole test suite at the end of the turn (about 40 seconds on this repository), for a result the
+  next session re-runs anyway. Committing exactly the code that was already checked doesn't run them again, nor
+  does a commit of `HANDOFF.md` alone. `shiftnote save --if-needed` follows the same rule.
+- A session that resumes with the code as it left it, or carries on after its context was compacted, gets its
+  brief without re-running the checks. A new session, or a resumed one whose code someone else changed,
+  still re-runs them.
+
+### Sessions cut off mid-work
+
+- Claude Code's `StopFailure` hook (a turn ended on an API error such as a usage limit) and Antigravity stops with
+  an error reason mark the session as cut off. The next session's brief says its last steps may be missing from
+  `HANDOFF.md` and lists the commands it ran after its last handoff update. A session that just stopped mid-turn
+  (Codex has no such event) is flagged the same way.
+- Project hooks for Claude Code now include `StopFailure`. Run `shiftnote install claude-code` again to add it.
+
 ## 0.2.0 (2026-12-15)
 
 The first release, and the first on PyPI. No earlier version was released, so this entry describes everything

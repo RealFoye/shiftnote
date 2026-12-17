@@ -16,7 +16,7 @@ from .config import APPROVALS_LOG, APPROVED_PATH, ConfigError, is_initialized, l
 from .doctor import diagnose, render
 from .evidence import load_evidence, promote_cited, run_and_record, summary
 from .goals import GoalDiff, approve, diff_goals
-from .install import INSTALLERS, install_git_hook
+from .install import INSTALLERS, install_git_hook, install_global, uninstall_global
 from .record import WorkState, changed_since, needs_save, save
 from .review import build_review
 from .scaffold import init
@@ -75,7 +75,7 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("save", help="record check results, cited evidence and this session's attribution")
     p.add_argument(
-        "--if-needed", action="store_true", help="skip the checks if the code is unchanged since the last save"
+        "--if-needed", action="store_true", help="skip the checks unless work was committed since the last save"
     )
     _who(p)
 
@@ -85,7 +85,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--last", type=_positive_count, metavar="N", help="only the latest N sessions (N > 0)")
     p.add_argument("--since", type=_review_date, metavar="YYYY-MM-DD", help="sessions started on or after this date")
 
-    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire")
+    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire (outside a "
+                   "project: the global hooks only)")  # fmt: skip
 
     p = sub.add_parser("approve", help="(humans only) approve the current goal layer")
     p.add_argument("-m", "--message", help="why the goals changed")
@@ -94,11 +95,24 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--goals-only", action="store_true", help="only verify the goal layer")
     p.add_argument("--staged", action="store_true", help="verify the staged goal layer (implies --goals-only)")
 
-    p = sub.add_parser("install", help="install hooks for an agent, or the git pre-commit hook")
-    p.add_argument("target", choices=[*INSTALLERS, "git-hook"])
+    p = sub.add_parser(
+        "install",
+        help="install hooks for an agent in this project, the git pre-commit hook, or (--global) hooks for every "
+        "project in your folders",
+    )
+    p.add_argument("target", nargs="?", choices=[*INSTALLERS, "git-hook"],
+                   help="with --global: only this agent (default: all three)")  # fmt: skip
     p.add_argument("--local", action="store_true",
                    help="call this Python interpreter instead of `shiftnote` on PATH (claude-code: and write "
                         ".claude/settings.local.json)")  # fmt: skip
+    p.add_argument("--global", dest="global_", action="store_true",
+                   help="install once in each agent's user settings; acts on projects inside --folder")  # fmt: skip
+    p.add_argument("--folder", action="append", default=[], metavar="DIR",
+                   help="with --global: follow projects inside this folder (repeatable; default: as set)")  # fmt: skip
+    p.add_argument("--lang", choices=["en", "zh"], help="with --global: language of new records' templates")
+    p.add_argument("--no-create", action="store_true",
+                   help="with --global: don't create records in new projects, only follow existing ones")  # fmt: skip
+    p.add_argument("--remove", action="store_true", help="with --global: remove the global hooks and settings")
 
     p = sub.add_parser("hook", help="entry point for agent hooks (reads the hook payload on stdin)")
     p.add_argument("agent", choices=sorted(ADAPTERS))
@@ -277,12 +291,44 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
     return 0
 
 
+def cmd_install_global(args: argparse.Namespace) -> int:
+    if args.target == "git-hook" or args.local:
+        print("shiftnote: --global installs agent hooks only (not git-hook or --local)", file=sys.stderr)
+        return 2
+    agents = [args.target] if args.target else list(INSTALLERS)
+    try:
+        if args.remove:
+            lines = uninstall_global(agents)
+        else:
+            lines = install_global(agents, folders=args.folder, lang=args.lang,
+                                   create=False if args.no_create else None)  # fmt: skip
+    except (ValueError, OSError) as exc:
+        print(f"shiftnote: {exc}", file=sys.stderr)
+        return 2
+    for line in lines:
+        print(f"shiftnote: {line}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "hook":
         return hooks.main(args.agent, args.event)
+    if args.command == "install" and args.global_:
+        return cmd_install_global(args)
+    if args.command == "install" and (args.folder or args.lang or args.no_create or args.remove):
+        print("shiftnote: --folder, --lang, --no-create and --remove go with --global", file=sys.stderr)
+        return 2
+    if args.command == "install" and not args.target:
+        print("shiftnote: name what to install (claude-code, codex, antigravity, git-hook), or use --global",
+              file=sys.stderr)  # fmt: skip
+        return 2
 
     root = gitutil.find_root(Path.cwd())
+    if root is None and args.command == "doctor":
+        text, code = render(diagnose(None))
+        sys.stdout.write(text)
+        return code
     if root is None:
         print("shiftnote: not inside a git repository (run `git init` first).", file=sys.stderr)
         return 2
@@ -298,6 +344,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if not is_initialized(root):
+        if args.command == "doctor":
+            text, code = render(diagnose(root, initialized=False))
+            sys.stdout.write(text)
+            return code
         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
         return 2
 

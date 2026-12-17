@@ -10,8 +10,8 @@ from .checks import CheckResult, run_check
 from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, Check, Config
 from .evidence import load_evidence, local_commands, summary
 from .goals import GoalDiff, checks_trusted, diff_goals
-from .record import capture, changed_since, load_status, uncommitted_changes, work_changes
-from .session import attribution, label, list_records
+from .record import base_ref, capture, changed_since, load_status, uncommitted_changes, work_changes
+from .session import all_states, attribution, label, list_records
 
 GOALS_MAX_LINES = 60
 SECTION_MAX_LINES = 40
@@ -134,7 +134,60 @@ def _session_line(record: dict) -> str:
     return f"- {when} · {label(record)} · " + " · ".join(parts)
 
 
-def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | None = None) -> str:
+def _cut_off(root: Path, session: dict | None, text: str) -> tuple[list[str], list[str]]:
+    """Attention lines and command lines about the last other session, if it stopped mid-work.
+
+    An agent that runs out of quota (or is closed) can't write up its last steps. Its hooks still recorded
+    its commands on this machine: list the ones after its last HANDOFF.md update that HANDOFF.md doesn't cite.
+    """
+    current = (session or {}).get("key")
+    last = next((s for s in all_states(root) if s.get("key") != current), None)
+    if last is None:
+        record = next((r for r in list_records(root) if r.get("key") != current), None)
+        cut = (record or {}).get("interrupted")
+        if not cut:
+            return [], []
+        return [f"The last session ({label(record)}) was cut off ({cut.get('reason')}) at {cut.get('at')}. "
+                "Its last steps may be missing from HANDOFF.md."], []  # fmt: skip
+    since = str(last.get("handoff_touched_at") or "")
+    known = set(handoff.cited(text))
+    later = [c for c in local_commands(root, last["key"])
+             if str(c.get("recorded_at") or "") >= since and c.get("id") not in known]  # fmt: skip
+    cut = last.get("interrupted")
+    unfinished = later and str(later[-1].get("recorded_at") or "") > str(last.get("stopped_at") or "")
+    if not cut and not unfinished:
+        return [], []
+    who = label(last)
+    if cut:
+        head = (f"The last session ({who}) was cut off ({cut.get('reason')}) at {cut.get('at')}. Its last steps "
+                "may be missing from HANDOFF.md.")  # fmt: skip
+    else:
+        head = (f"The last session ({who}) ran commands after its last HANDOFF.md update and has not finished a "
+                "turn since: it may still be at work, or it ran out of quota or was closed, in which case its last "
+                "steps are missing from HANDOFF.md.")  # fmt: skip
+    if later:
+        head += ' See "Last session\'s unrecorded commands" below and check what they showed before redoing them.'
+    lines = []
+    for c in later[-LIST_MAX:]:
+        code = "?" if c.get("exit_code") is None else c["exit_code"]
+        first = ((c.get("command") or "").strip().splitlines() or [""])[0]
+        when = str(c.get("recorded_at") or "")[:16].replace("T", " ")
+        lines.append(f"- {c.get('id')}  exit {code}  {when}  {first[:120]}")
+    return [head], lines
+
+
+def build_brief(
+    root: Path,
+    cfg: Config,
+    *,
+    run: bool = True,
+    session: dict | None = None,
+    skipped: str | None = None,
+    created: list[str] | None = None,
+    note: str | None = None,
+) -> str:
+    """The brief. ``skipped``: why checks were not re-run. ``created``: what a global hook just set up here.
+    ``note``: a line about where the session runs, e.g. above the project."""
     state = capture(root)
     goal_diff = diff_goals(root, cfg) if cfg.lock_goals else None
     untrusted = goal_diff is not None and not checks_trusted(cfg, goal_diff)
@@ -153,6 +206,14 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
         rows.append(CheckRow(check, saved, now, compare(check, saved, now, code_changed)))
 
     attention = _goal_attention(goal_diff, root) if goal_diff else []
+    if created:
+        made = [line.removeprefix("created ").removeprefix("updated ") for line in created
+                if line.startswith(("created", "updated"))]  # fmt: skip
+        attention.append(
+            "shiftnote set up a handoff record in this project just now (" + ", ".join(made) + "). Tell the "
+            "user: GOALS.md is theirs to fill in, and the check in .shiftnote/config.toml was guessed. Commit "
+            "these files with your next commit."
+        )
     if untrusted:
         attention.append(
             f"Checks were not run: {CONFIG_PATH} changed without human approval, so its commands are "
@@ -169,7 +230,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
             "(rebased, or not fetched), so results cannot be tied to code."
         )
     elif commit and state.head:
-        committed = work_changes(root, commit, state.head)
+        # Against the code the last save ran on: committing exactly what was saved is not unsaved work.
+        committed = work_changes(root, base_ref(root, status) or commit, state.head)
         count = gitutil.count_commits(root, commit, state.head)
         if count:
             stat = gitutil.shortstat(root, commit, state.head, BOOKKEEPING)
@@ -222,6 +284,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
             )
     if sections.get("proposals"):
         attention.append("HANDOFF.md has goal change proposals waiting for the user. Raise them.")
+    cut_heads, cut_commands = _cut_off(root, session, text)
+    attention += cut_heads
 
     out: list[str] = ["# shiftnote brief", ""]
     if session:
@@ -236,6 +300,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
         else:
             out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
                     "`shiftnote run -- <command>`.", ""]  # fmt: skip
+    if note:
+        out += [note, ""]
     out.append("## Needs attention")
     if attention:
         out += [f"- {item}" for item in attention]
@@ -255,6 +321,8 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
 
     saved_at = f"{_short(commit)} at {status.get('saved_at')}" if status else "none"
     out += ["", f"## Checks (last save: {saved_at})"]
+    if skipped and rows:
+        out.append(f"Not re-run: {skipped}.")
     if not rows:
         out.append("(no checks defined in .shiftnote/config.toml)")
     for row in rows:
@@ -264,6 +332,10 @@ def build_brief(root: Path, cfg: Config, *, run: bool = True, session: dict | No
 
     if changes_section:
         out += ["", "## Since last save" if status else "## Work tree", *changes_section]
+
+    if cut_commands:
+        out += ["", "## Last session's unrecorded commands (this machine only; cite them to keep them)",
+                *cut_commands]  # fmt: skip
 
     if previous:
         out += ["", "## Recent sessions (`shiftnote review` for details)"]

@@ -42,6 +42,13 @@ def isolated_git(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.delenv("SHIFTNOTE_ALLOW_GOAL_EDITS", raising=False)
     monkeypatch.delenv("SHIFTNOTE_TEST_ENV", raising=False)
+    # And the developer's own agent settings: global hooks read and write ~/.claude, ~/.codex, ~/.gemini
+    # and ~/.config/shiftnote, so every test gets an empty home of its own.
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for var in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "SHIFTNOTE_HOOK_SCOPE"):
+        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture

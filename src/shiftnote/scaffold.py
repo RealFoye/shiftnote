@@ -174,6 +174,17 @@ run = "{run}"
 # when = ["brief", "save"]  # use ["save"] for checks too slow to re-run at every session start
 """
 
+# Set up automatically (global hooks): run the detected tests when work is committed, not at every session
+# start. Nobody has looked at this command yet, and a slow suite would hold up every new session.
+CONFIG_CHECK_AUTO = """\
+# Found automatically when an agent first worked here. Check that it is the right command.
+[[check]]
+name = "tests"
+run = "{run}"
+# timeout = 300   # seconds
+when = ["save"]   # add "brief" to re-run it at every new session as well
+"""
+
 CONFIG_EXAMPLE = """\
 # [[check]]
 # name = "tests"
@@ -204,7 +215,8 @@ files = []
 
 def detect_test_command(root: Path) -> str | None:
     if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "setup.py").is_file():
-        return "python3 -m pytest -q"
+        python = ".venv/bin/python" if (root / ".venv" / "bin" / "python").exists() else "python3"
+        return f"{python} -m pytest -q"
     package = root / "package.json"
     if package.is_file():
         try:
@@ -217,14 +229,17 @@ def detect_test_command(root: Path) -> str | None:
         return "cargo test"
     if (root / "go.mod").is_file():
         return "go test ./..."
+    if (root / "Package.swift").is_file():
+        return "swift test"
     makefile = root / "Makefile"
     if makefile.is_file() and re.search(r"^test:", makefile.read_text(encoding="utf-8", errors="replace"), re.M):
         return "make test"
     return None
 
 
-def config_text(test_command: str | None) -> str:
-    body = CONFIG_CHECK.format(run=test_command.replace('"', '\\"')) if test_command else CONFIG_EXAMPLE
+def config_text(test_command: str | None, *, auto: bool = False) -> str:
+    template = CONFIG_CHECK_AUTO if auto else CONFIG_CHECK
+    body = template.format(run=test_command.replace('"', '\\"')) if test_command else CONFIG_EXAMPLE
     return CONFIG_HEAD + body + CONFIG_TAIL
 
 
@@ -249,9 +264,10 @@ def _write_new(root: Path, rel: str, content: str, done: list[str]) -> None:
     done.append(f"created {rel}")
 
 
-def init(root: Path, lang: str = "en") -> list[str]:
+def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
+    """Create the record files. ``auto``: set up by a global hook, so detected checks wait for commits."""
     done: list[str] = []
-    _write_new(root, CONFIG_PATH, config_text(detect_test_command(root)), done)
+    _write_new(root, CONFIG_PATH, config_text(detect_test_command(root), auto=auto), done)
     ignore_line = LOCAL_DIR.removeprefix(STATE_DIR + "/") + "/"
     ignore = root / STATE_DIR / ".gitignore"
     existing = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""

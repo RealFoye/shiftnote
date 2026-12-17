@@ -89,12 +89,22 @@ def save(root: Path, cfg: Config, *, session: str | None = None) -> tuple[dict, 
 
 
 def needs_save(root: Path, cfg: Config, state: WorkState | None = None) -> bool:
+    """True when the checks should run again: new committed work since the last save, or redefined checks.
+
+    Uncommitted edits don't count. Saving at every turn that touched a file ran the whole test suite while
+    the agent waited, for a result the next session's brief re-runs anyway; commits are the unit of work.
+    """
     status = load_status(root)
     if status is None:
         return True
-    changed = changed_since(root, status, state or capture(root))
-    if changed is None or changed:
-        return True
-    # Same code: save again only if the checks were redefined since.
     saved = status.get("checks") or {}
-    return any(c.name not in saved or saved[c.name].get("run") != c.run for c in cfg.checks if "save" in c.when)
+    if any(c.name not in saved or saved[c.name].get("run") != c.run for c in cfg.checks if "save" in c.when):
+        return True
+    head = (state or capture(root)).head
+    if head is None or head == status.get("commit"):
+        return False
+    ref = base_ref(root, status)
+    if ref is None or (status.get("dirty") and ref != status.get("tree")):
+        return True  # can't tell what the last save ran on
+    # Compare with the code the checks last ran on: committing exactly what was saved needs no new run.
+    return bool(work_changes(root, ref, head))

@@ -125,8 +125,17 @@ def test_needs_save(repo):
     save(repo, cfg)
     assert not needs_save(repo, cfg)
     write(repo, "src.txt", "v2\n")
+    assert not needs_save(repo, cfg)  # uncommitted edits wait for a commit
+    commit_all(repo, "v2")
     assert needs_save(repo, cfg)
     save(repo, cfg)
+    write(repo, "HANDOFF.md", "notes only\n")
+    commit_all(repo, "handoff")
+    assert not needs_save(repo, cfg)  # a commit of bookkeeping alone is not new work
+    write(repo, "src.txt", "v3\n")
+    save(repo, cfg)  # saved with the edit still uncommitted ...
+    commit_all(repo, "v3")
+    assert not needs_save(repo, cfg)  # ... so committing that same code needs no new run
     config = repo / ".shiftnote/config.toml"
     config.write_text(config.read_text().replace("test -f ok", "test -e ok"))
     assert needs_save(repo, load_config(repo))

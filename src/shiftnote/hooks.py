@@ -3,27 +3,42 @@ handoff before the agent stops.
 
 Hooks read the agent's JSON payload on stdin and answer on stdout in that agent's format (see agents.py).
 They never fail the agent's session: errors go to stderr and the hook exits 0.
+
+Hooks come in two scopes. Project hooks (``shiftnote install <agent>``) live in the project and act on it.
+Global hooks (``shiftnote install --global``) live in the agent's user settings and act on any project inside
+the folders named in the user's config (see user.py), set up a record in new projects there, and follow a
+session opened in a folder above its project. When both fire for the same event, whichever claims it first
+handles it and the other does nothing, so nothing is recorded twice.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import sys
+import time
 from pathlib import Path
 
 from . import gitutil
-from .agents import ADAPTERS, HookInput, model_from_transcript
+from .agents import ADAPTERS, Adapter, HookInput, model_from_transcript
 from .brief import build_brief
 from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
-from .evidence import local_commands, promote_cited, record_command
+from .evidence import is_trivial, local_commands, promote_cited, record_command
 from .goals import checks_trusted, diff_goals, is_goal_path
 from .handoff import cited, read
 from .record import WorkState, base_ref, capture, changed_since, load_status, needs_save, save, work_changes
+from .scaffold import init
 from .session import SESSION_ENV, Identity, add_model, current_session, observe, save_state, start_session, write_record
+from .user import SCOPE_ENV, UserConfig, in_scope, load_user_config, prune_session_index, remember_root, session_roots
+from .util import now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 LIST_COMMANDS = 15
+EVENTS_DIR = f"{LOCAL_DIR}/events"
+CLAIM_SECONDS = 30  # the same event from the other scope arrives within this window
+CLAIM_KEEP_SECONDS = 3600
 
 
 def guard(root: Path, cfg: Config, inp: HookInput) -> str | None:
@@ -124,6 +139,7 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
         why = f"{HANDOFF_PATH} has not been updated in the last {cur['turns_since_handoff']} turns."
         optional = True
 
+    cur["tree_seen"] = state.tree
     if why and not inp.stop_active and inp.may_continue:
         cur["turns_since_handoff"] = 0
         save_state(root, cur)
@@ -133,9 +149,25 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
     status = save(root, cfg, session=cur["key"])[0] if needs_save(root, cfg, state) else None
     if status is not None:
         cur["handoff_changes_since_save"] = 0
+    cur["stopped_at"] = now_iso()
+    cur.pop("interrupted", None)  # finished a turn normally after all
     save_state(root, cur)
     write_record(root, cur, status=status)
     return None
+
+
+def interrupted(root: Path, inp: HookInput, cur: dict) -> None:
+    """The turn ended on an error, such as a usage limit: the agent can't write its handoff any more.
+
+    Record that, so the next session's brief says the last steps may be missing from HANDOFF.md and lists
+    the commands this session ran after its last handoff update. No checks: nobody waits for them now.
+    """
+    observe(root, cur)
+    cur["tree_seen"] = capture(root).tree
+    cur["interrupted"] = {"at": now_iso(), "reason": inp.error or "unknown"}
+    promote_cited(root)
+    save_state(root, cur)
+    write_record(root, cur)
 
 
 def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
@@ -148,42 +180,226 @@ def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
         pass
 
 
-def handle(agent: str, event: str, payload: dict) -> dict | None:
-    adapter = ADAPTERS[agent]
-    inp = adapter.parse(event, payload)
+def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> bool:
+    """False if the other scope's hook already handled this very event (same agent, event and payload).
+
+    A project and a global hook both receive the identical payload, at the same moment. A repeat from the
+    same scope is a new event that happens to look the same (e.g. two identical stops), so it goes through.
+    """
+    key = sha256(json.dumps([agent, event, payload], sort_keys=True, ensure_ascii=False).encode())[-32:]
+    path = root / EVENTS_DIR / key
     try:
-        root = gitutil.find_root(inp.cwd or Path.cwd())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        try:
+            fresh = time.time() - path.stat().st_mtime < CLAIM_SECONDS
+            holder = path.read_text(encoding="utf-8")
+        except OSError:
+            return True
+        if fresh and holder != scope:  # an empty file: the other hook is writing its name right now
+            return False
+        path.write_text(scope, encoding="utf-8")
+        return True
     except OSError:
-        return adapter.nothing()
-    if root is None or not is_initialized(root):
+        return True  # can't keep a marker here: handle it rather than lose it
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(scope)
+    return True
+
+
+def _prune_claims(root: Path) -> None:
+    directory = root / EVENTS_DIR
+    if not directory.is_dir():
+        return
+    cutoff = time.time() - CLAIM_KEEP_SECONDS
+    for path in directory.iterdir():
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def _skip_reason(root: Path, inp: HookInput, cur: dict) -> str | None:
+    """Why the brief need not re-run the checks, or None to run them.
+
+    A session that was compacted, or that resumes with the code just as it left it, is the same agent
+    carrying on: there is no handoff to verify. A new session, another agent included, always verifies.
+    """
+    if inp.source == "compact":
+        return "this session was compacted and carries on, so there is no handoff to verify"
+    if inp.source == "resume" and cur.get("tree_seen") and cur["tree_seen"] == capture(root).tree:
+        return "this session is resuming and the code is as it left it"
+    return None
+
+
+def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: str,
+         created: list[str] | None = None, note: str | None = None) -> dict | None:  # fmt: skip
+    """Handle one event for one initialised project."""
+    agent, event = inp.agent, inp.event
+    if event != "pre-tool-use" and not _claim(root, agent, event, payload, scope):
         return adapter.nothing()
     _keep_payload(root, agent, event, payload)
     cfg = load_config(root)
-    ident = Identity(inp.agent, inp.session_id, inp.model)
-
     if event == "pre-tool-use":
         reason = guard(root, cfg, inp)
         return adapter.deny(reason) if reason else adapter.nothing()
 
+    ident = Identity(inp.agent, inp.session_id, inp.model)
     cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
     if not cur.get("models") and inp.transcript_path and agent == "claude-code":
         add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
 
     if event == "session-start":
+        _prune_claims(root)
         _export_session(cur)
+        skip = _skip_reason(root, inp, cur)
+        text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note)
+        cur["tree_seen"] = capture(root).tree  # what this session saw when it (re)started
         save_state(root, cur)
-        return adapter.context(build_brief(root, cfg, session=cur))
+        return adapter.context(text)
     if event in ("post-tool-use", "post-tool-use-failure"):
         observe(root, cur)
         if inp.tool_kind == "shell" and inp.command:
+            workdir = inp.cwd or Path.cwd()
+            inside = workdir.resolve().is_relative_to(root.resolve())
             record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
-                           source=f"hook:{agent}", model=inp.model, cwd=inp.cwd or Path.cwd())  # fmt: skip
+                           source=f"hook:{agent}", model=inp.model, cwd=workdir if inside else None)  # fmt: skip
         save_state(root, cur)
+        return adapter.nothing()
+    if event == "stop-failure" or (event == "stop" and inp.error):
+        interrupted(root, inp, cur)
         return adapter.nothing()
     if event == "stop":
         message = stop(root, cfg, inp, cur)
         return adapter.block_stop(message) if message else adapter.nothing()
     return adapter.nothing()
+
+
+def _set_up(root: Path, user: UserConfig) -> list[str]:
+    """Give a project in the user's folders its record, the first time an agent works there."""
+    return init(root, user.lang, auto=True)
+
+
+def _projects_below(folder: Path, user: UserConfig) -> list[Path]:
+    """Projects with a record directly inside a folder that is not itself a project."""
+    try:
+        children = sorted(p for p in folder.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        return []
+    return [p for p in children if (p / ".git").exists() and is_initialized(p) and in_scope(p, user)]
+
+
+_CD = re.compile(r"""^\s*cd\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""")
+
+
+def _command_dir(command: str, where: Path) -> Path | None:
+    """The folder a shell command works in, when it starts with `cd <dir> &&`."""
+    match = _CD.match(command)
+    if not match:
+        return None
+    try:
+        target = Path(os.path.expanduser(shlex.split(match.group(1))[0]))
+    except (ValueError, IndexError):
+        return None
+    return target if target.is_absolute() else where / target
+
+
+def _root_of(path: Path) -> Path | None:
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    if probe.is_file():
+        probe = probe.parent
+    try:
+        return gitutil.find_root(probe)
+    except OSError:
+        return None
+
+
+def _above(adapter: Adapter, inp: HookInput, payload: dict, where: Path, user: UserConfig) -> dict | None:
+    """A global hook in a folder that is not a project, such as one holding several projects.
+
+    The session gets the brief of the single project below it. Its edits and commands are credited to the
+    project they touch, and its stop is handled in every project it worked in.
+    """
+    agent, event, sid = inp.agent, inp.event, inp.session_id
+    projects = _projects_below(where, user)
+    if event == "session-start":
+        prune_session_index()
+        if len(projects) == 1:
+            remember_root(agent, sid, projects[0])
+            note = (f"This session runs in {where}, a folder above the project. This brief is for "
+                    f"{projects[0].name}/; shiftnote records the work you do there.")  # fmt: skip
+            return _act(adapter, inp, payload, projects[0], scope="global", note=note)
+        if projects:
+            names = ", ".join(f"{p.name}/" for p in projects)
+            return adapter.context(
+                f"# shiftnote\n\nThis session runs in {where}, which holds several projects with a handoff "
+                f"record: {names}. Before you work in one, run `shiftnote brief` there and read it. "
+                "shiftnote records your work in the project it touches.\n"
+            )
+        return adapter.nothing()
+
+    if event in ("stop", "stop-failure"):
+        answer = adapter.nothing()
+        for root in session_roots(agent, sid):
+            if root.is_dir() and is_initialized(root) and in_scope(root, user):
+                result = _act(adapter, inp, payload, root, scope="global")
+                if result and result != adapter.nothing() and answer == adapter.nothing():
+                    answer = result  # ask once; the other projects get their turn at the next stop
+        return answer
+
+    # A tool call: find the project it touches.
+    targets: list[Path] = []
+    workdir = None
+    if inp.tool_kind == "edit":
+        targets = [Path(p) if Path(p).is_absolute() else where / p for p in inp.paths]
+    elif inp.tool_kind == "shell" and inp.command and not is_trivial(inp.command):
+        workdir = _command_dir(inp.command, where)
+        if workdir is not None:
+            targets = [workdir]
+        elif len(projects) == 1:
+            targets = [projects[0]]  # ran in a work directory the hook can't see; the only project here
+    # Only projects that have a record: a new one gets its record when a session starts in it.
+    roots = {r for t in targets if (r := _root_of(t)) is not None and is_initialized(r) and in_scope(r, user)}
+    answer = adapter.nothing()
+    for root in sorted(roots):
+        if event != "pre-tool-use":
+            remember_root(agent, sid, root)
+        if inp.tool_kind == "shell":
+            inp.cwd = workdir  # None when unknown: the command is recorded without a work directory
+        result = _act(adapter, inp, payload, root, scope="global")
+        if result and result != adapter.nothing():
+            answer = result
+    return answer
+
+
+def handle(agent: str, event: str, payload: dict, *, scope: str = "project") -> dict | None:
+    adapter = ADAPTERS[agent]
+    inp = adapter.parse(event, payload)
+    where = inp.cwd or Path.cwd()
+    user = None
+    if scope == "global":
+        user = load_user_config()
+        if user is None or user.problems or not in_scope(where, user):
+            return adapter.nothing()  # outside the user's folders: global hooks stay out of it
+    try:
+        root = gitutil.find_root(where)
+    except OSError:
+        return adapter.nothing()
+    if root is None:
+        return _above(adapter, inp, payload, where, user) if user is not None else adapter.nothing()
+    if user is not None and not in_scope(root, user):
+        return adapter.nothing()
+    created = None
+    if not is_initialized(root):
+        # A global hook gives a project in the user's folders its record when a session starts there.
+        if user is None or not user.create or event != "session-start":
+            return adapter.nothing()
+        created = _set_up(root, user)
+    return _act(adapter, inp, payload, root, scope=scope, created=created)
 
 
 def _export_session(cur: dict) -> None:
@@ -198,7 +414,7 @@ def _export_session(cur: dict) -> None:
         pass
 
 
-def run_hook(agent: str, event: str, stdin_text: str) -> str | None:
+def run_hook(agent: str, event: str, stdin_text: str, *, scope: str = "project") -> str | None:
     """Handle one hook call. Returns the JSON to print, if any."""
     try:
         payload = json.loads(stdin_text) if stdin_text.strip() else {}
@@ -206,14 +422,15 @@ def run_hook(agent: str, event: str, stdin_text: str) -> str | None:
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
-    out = handle(agent, event, payload)
+    out = handle(agent, event, payload, scope=scope)
     return json.dumps(out, ensure_ascii=False) if out is not None else None
 
 
 def main(agent: str, event: str) -> int:
     stdin_text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    scope = "global" if os.environ.get(SCOPE_ENV) == "global" else "project"
     try:
-        out = run_hook(agent, event, stdin_text)
+        out = run_hook(agent, event, stdin_text, scope=scope)
     except Exception as exc:  # a broken hook must never break the agent's session
         print(f"shiftnote hook {agent} {event}: {exc}", file=sys.stderr)
         fallback = ADAPTERS[agent].nothing() if agent in ADAPTERS else None

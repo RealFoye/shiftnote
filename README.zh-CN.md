@@ -13,14 +13,14 @@
 - **说法是不是真的**："试过 bcrypt，太慢"，真的吗？是在哪版代码上试的？
 - **谁做了什么**：哪个 agent、哪个模型改了东西、同意了什么、否决了什么，人来 review 时说不清。
 
-靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。
+靠人每次提醒 agent "记得写交接"，坚持不下来。所以 shiftnote 通过各家 agent 的 hook 自动完成这些事。在电脑上装一次，你指定的文件夹里的所有项目就都生效了：不用每个项目单独装，也不用提醒 agent。
 
 ## 交给你的 agent 安装
 
-在要装 shiftnote 的项目里打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
+打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
 
 ```text
-在这个项目里装上 shiftnote（https://github.com/RealFoye/shiftnote）。
+在这台电脑上装好 shiftnote（https://github.com/RealFoye/shiftnote）。
 先读那个仓库里的 docs/AGENT_START.md，按里面的步骤一步步做。
 安装或修改任何东西之前，先按说明问我该问的问题，并告诉我你的方案。
 装完运行 `shiftnote doctor`，告诉我结果是不是 PASS，
@@ -41,9 +41,10 @@
 
 hook 自动完成的事：
 
-- **开工**：agent 拿到一份简报。简报会重跑检查、和上次存档对比，列出每条记录的作者和证据，并标出可疑的地方。
+- **开工**：agent 拿到一份简报。简报会重跑检查、和上次存档对比，列出每条记录的作者和证据，并标出可疑的地方。如果是恢复之前的会话、代码和它离开时一样，或者只是上下文被压缩后接着干，就不重跑检查：这时没有交接需要核对。
 - **每条 shell 命令**：连同退出码和输出末尾，记在本机。`HANDOFF.md` 引用了某条命令的 ID，下次存档时它就会转成仓库里的证据。没被引用的命令不会离开本机。
-- **收工前**：提醒 agent 更新 `HANDOFF.md`，每次只提醒一次。触发条件有两个：提交了代码却没写交接；或者每过 10 轮对话。后一个条件保证纯讨论里拍板的事也会被记下。提醒里会列出它跑过的命令，方便直接引用。
+- **收工前**：提醒 agent 更新 `HANDOFF.md`，每次只提醒一次。触发条件有两个：提交了代码却没写交接；或者每过 10 轮对话。后一个条件保证纯讨论里拍板的事也会被记下。提醒里会列出它跑过的命令，方便直接引用。如果这一轮提交了代码，会跑检查，并把结果和这次提交一起存档。还没提交的改动等提交时再说，所以普通的一轮结束时不会跑整套测试。
+- **中途被打断**：一轮对话因为报错结束（比如额度用完，Claude Code 和 Antigravity 会报告），或者会话在一轮中间悄无声息地停了（Codex），下一个会话的简报会说明它最后几步可能没写进 `HANDOFF.md`，并列出它最后一次更新交接之后跑过的命令。一个 agent 额度用完、换另一个接着做时，丢的东西更少。
 - **归属**：每当某个 agent 的 hook 触发，就把"从上次有会话查看以来"新出现的交接条目和提交，记到这个会话名下，前提是它们可能是这个会话做的：出现在它工作期间，而且没有记在别的会话名下。这样两个 agent 同时工作也不会抢对方的功劳。会话开始前就有的改动（比如你手动改的）、会话闲置期间别人做的工作、合并带进来的提交，不记给它：要么不记给任何人，要么留在原来做它的会话名下。agent 不需要自己署名，git 提交的作者仍然只有你。
 
 ## 下一个 agent 会看到什么
@@ -80,8 +81,26 @@ hook 自动完成的事：
 
 需要 Python 3.11+ 和 git，没有其他依赖。
 
+### 一次装好，所有项目都生效
+
 ```bash
-pipx install shiftnote          # 或者：pip install shiftnote
+pipx install shiftnote          # 或者：pip install --user shiftnote
+shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文模板
+```
+
+这会把 hook 写进各家 agent 的用户设置（`~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.gemini/config/hooks.json`，每个都先留一份备份），把你的选择写进 `~/.config/shiftnote/config.toml`。之后在你指定的文件夹里的每个 git 项目：
+
+- 第一次有 agent 在里面开会话时，自动建好交接记录：`GOALS.md`、`HANDOFF.md`、`.shiftnote/`，以及 `AGENTS.md` 里的一段协议。简报会告诉 agent，agent 再告诉你。shiftnote 猜出来的测试命令在提交代码时才跑，不是每次开会话都跑。
+- 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
+- 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
+
+这些文件夹以外的项目一律不碰，`exclude` 里列出的文件夹也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。撤销：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
+
+### 只装一个项目，参与项目的人都能用
+
+项目 hook 跟着项目一起提交，协作者也能拿到：
+
+```bash
 cd your-project
 shiftnote init --lang zh        # 生成中文模板
 ```
@@ -100,7 +119,7 @@ shiftnote install antigravity   # 写入 .agents/hooks.json
 git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json .codex/hooks.json .agents/hooks.json
 ```
 
-提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，等他装好后自然生效。
+提交的 hook 会先在 PATH 里找 `shiftnote`，找不到再去项目的 `.venv` 里找。如果某个协作者还没装 shiftnote，hook 不会报错，只是什么都不做，装好之后自然生效。
 
 之后每个人只需做一次设置，以后 hook 都会自动加载：
 
@@ -111,7 +130,9 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
 | Codex | 信任这个项目，再在 `/hooks` 里确认 shiftnote 的 hook；hook 一改，Codex 会要求再确认一次 |
 | Antigravity | 我们试用时不需要 |
 
-运行 `shiftnote doctor` 可以检查设置。它会列出缺了什么，以及每家 agent 的 hook 在这台电脑上有没有真正触发过，比如 Codex 是不是还在跳过没被确认的 hook。
+项目 hook 和全局 hook 可以同时装：同一个事件只处理一次，谁先拿到谁处理。
+
+运行 `shiftnote doctor` 可以检查设置。它会列出缺了什么，以及每家 agent 的 hook 在这台电脑上有没有真正触发过，比如 Codex 是不是还在跳过没被确认的 hook。在项目以外运行时，检查的是全局 hook。
 
 其他工具（Cursor 等）按 `init` 写进 `AGENTS.md` 的协议执行：用 `shiftnote brief --agent cursor --model gpt-5.2` 报上身份，用 `shiftnote run -- <命令>` 记录证据。
 
@@ -125,8 +146,9 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
 | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
 | `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
-| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 安装 hook（`--local`：只给本机用，不提交） |
-| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发 |
+| `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 在这个项目里安装 hook（`--local`：只给本机用，不提交） |
+| `shiftnote install --global --folder 目录 [--lang zh] [--no-create]` | 在各家 agent 的用户设置里装一次 hook，对目录里的所有项目生效。`--remove` 撤销 |
+| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发。在项目以外运行时检查全局 hook |
 | `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
@@ -153,6 +175,43 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 | 模型名 | 来自 SessionStart 或会话记录 | 每个 hook 都带 | 每个 hook 都带 |
 | 收工提醒 | 有 | 有 | 有 |
 | 禁止编辑 `.shiftnote/`（锁定时也包括目标文件） | 有 | 有（`apply_patch`） | 暂无 |
+| 一轮因报错（比如额度用完）中断 | 有（`StopFailure`） | 没有对应的 hook 事件；下一个简报会发现那一轮没结束 | 有（带错误原因的 `Stop`） |
+| 全局 hook，装一次全部生效 | `~/.claude/settings.json` | `~/.codex/hooks.json`，在 `/hooks` 里确认一次 | `~/.gemini/config/hooks.json` |
+
+全局 hook、恢复和压缩时的规则、中途被打断的提示是 2026-12-18 加的，用录下来的真实 hook 输入测过，还没在三家的真实应用里跑过。
+
+## 配置
+
+```toml
+# .shiftnote/config.toml
+[[check]]
+name = "tests"
+run = "python3 -m pytest -q"
+# timeout = 300, when = ["brief", "save"]；太慢的检查用 ["save"]
+
+[handoff]
+require_update = "on-commit"   # 或 "on-change" / "never"
+remind_after_turns = 10        # 0 = 关闭
+
+[goals]
+lock = false                   # true：GOALS.md、检查项和 [protect] 文件要 `shiftnote approve` 签字
+
+[protect]
+files = []                     # 打开锁定时用，例如 ["tests/acceptance/*"]
+```
+
+全局 hook 在建记录时猜出来的检查命令带 `when = ["save"]`：提交代码时才跑，不是每次开会话都跑。确认命令没问题后，可以加上 `"brief"`。
+
+`shiftnote install --global` 写下的个人设置：
+
+```toml
+# ~/.config/shiftnote/config.toml
+[global]
+folders = ["~/Projects"]       # 全局 hook 只在这些文件夹里的项目生效
+create = true                  # 这里的新 git 项目，开会话时自动建记录
+exclude = []                   # 这些文件夹里不想管的项目或子文件夹
+lang = "zh"                    # 新记录用的模板："en" 或 "zh"
+```
 
 ## 目标锁定（可选）
 
@@ -163,6 +222,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 - 原始命令日志只存在 `.shiftnote/local/`，这个目录不进 git。
 - 只有被 `HANDOFF.md` 引用的证据，或者用 `shiftnote run` 主动记录的证据，才会进仓库。
 - 写入前会把常见的密钥格式打码。
+- 全局 hook 还会在本机（`~/.local/state/shiftnote/`）记下：在项目上层打开的会话进过哪些项目。
 - 即便如此，推送公开仓库前，仍建议看一遍 `.shiftnote/evidence/`。
 
 ## 不是什么
@@ -174,7 +234,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 
 ## 状态
 
-Alpha（v0.2）。
+Alpha（v0.3）。
 
 **真实 agent**：在真实的 Claude Code、Codex、Antigravity 会话里跑了两轮，一共发现并修复了 8 个问题，第二轮也确认了第一轮的修复有效。搭下面这个实验时又发现一个：Codex 沙箱里 `.git` 是只读的，shiftnote 在里面会失败。这个也已修复。
 
