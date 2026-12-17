@@ -261,7 +261,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 - **更新日志**：每个版本改了什么，写在 [CHANGELOG.md](CHANGELOG.md)。
 - **自动测试**：每次推送和 pull request，GitHub Actions 都会跑测试和 lint（`.github/workflows/test.yml`）。
 
-目前通过的平台：CI 在 Ubuntu 和 macOS 上、Python 3.11、3.12、3.13、3.14、3.15 全部通过；干净安装检查在 macOS、Python 3.12、3.13、3.14 上通过。Windows 还没测过。
+0.3.0 通过的平台：CI 在 Ubuntu 上 Python 3.11、3.12、3.13、3.14、3.15 全部通过，在 macOS 上 Python 3.11、3.14、3.15 通过；干净安装检查在 macOS、Python 3.12、3.13、3.14 上通过。每次推送时，macOS 只跑 3.11 和 3.15：GitHub 的 macOS 机器经常排不上，排不上的任务会被取消，整次运行就算失败。Windows 还没测过。
 
 ## 许可证
 

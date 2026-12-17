@@ -276,7 +276,7 @@ Checks before pushing or releasing:
 - **Changelog.** Each version's changes are listed in [CHANGELOG.md](https://github.com/RealFoye/shiftnote/blob/main/CHANGELOG.md).
 - **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
 
-Passed so far: CI on Ubuntu and macOS with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS with Python 3.12, 3.13 and 3.14. Windows hasn't been tested.
+Passed for 0.3.0: CI on Ubuntu with Python 3.11, 3.12, 3.13, 3.14 and 3.15 and on macOS with Python 3.11, 3.14 and 3.15, and the clean install check on macOS with Python 3.12, 3.13 and 3.14. Every push runs CI on macOS with 3.11 and 3.15 only: GitHub often has no macOS runner to spare, and a job that never gets one fails the run. Windows hasn't been tested.
 
 ## License
 

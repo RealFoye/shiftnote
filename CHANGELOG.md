@@ -2,7 +2,7 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-18)
 
 Install once for all projects, and less waiting.
 
@@ -39,6 +39,11 @@ Install once for all projects, and less waiting.
   `HANDOFF.md` and lists the commands it ran after its last handoff update. A session that just stopped mid-turn
   (Codex has no such event) is flagged the same way.
 - Project hooks for Claude Code now include `StopFailure`. Run `shiftnote install claude-code` again to add it.
+
+### Other
+
+- CI runs on macOS with Python 3.11 and 3.15 only (all five versions still run on Ubuntu). GitHub often had no
+  macOS runner to spare for the other jobs, cancelled them, and reported the whole run as failed.
 
 ## 0.2.0 (2026-12-15)
 
