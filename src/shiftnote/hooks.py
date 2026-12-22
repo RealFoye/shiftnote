@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -44,7 +43,7 @@ from .user import (
     repo_state_dir,
     session_roots,
 )
-from .util import LockError, now_iso, sha256
+from .util import LockError, ensure_utf8_stdio, now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 READ_ONLY_ENV = "SHIFTNOTE_READ_ONLY"
@@ -384,18 +383,20 @@ def _projects_below(folder: Path, user: UserConfig) -> list[Path]:
     return [p for p in children if (p / ".git").exists() and is_initialized(p) and in_scope(p, user)]
 
 
-_CD = re.compile(r"""^\s*cd\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""")
+_CD = re.compile(r"""^\s*cd(?:\s+/d)?\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""", re.I)
 
 
 def _command_dir(command: str, where: Path) -> Path | None:
-    """The folder a shell command works in, when it starts with `cd <dir> &&`."""
+    """The folder a shell command works in, when it starts with `cd <dir> &&` (or `cd /d <dir> &&` on Windows)."""
     match = _CD.match(command)
     if not match:
         return None
-    try:
-        target = Path(os.path.expanduser(shlex.split(match.group(1))[0]))
-    except (ValueError, IndexError):
+    raw = match.group(1)
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        raw = raw[1:-1]
+    if not raw:
         return None
+    target = Path(os.path.expanduser(raw))
     return target if target.is_absolute() else where / target
 
 
@@ -519,11 +520,12 @@ def run_hook(agent: str, event: str, stdin_text: str, *, scope: str = "project")
     return json.dumps(out, ensure_ascii=False) if out is not None else None
 
 
-def main(agent: str, event: str) -> int:
+def main(agent: str, event: str, *, scope: str | None = None) -> int:
+    ensure_utf8_stdio()
     stdin_text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-    scope = "global" if os.environ.get(SCOPE_ENV) == "global" else "project"
+    resolved_scope = scope or ("global" if os.environ.get(SCOPE_ENV) == "global" else "project")
     try:
-        out = run_hook(agent, event, stdin_text, scope=scope)
+        out = run_hook(agent, event, stdin_text, scope=resolved_scope)
     except Exception as exc:  # a broken hook must never break the agent's session
         print(f"shiftnote hook {agent} {event}: {exc}", file=sys.stderr)
         fallback = ADAPTERS[agent].nothing() if agent in ADAPTERS else None

@@ -1,4 +1,4 @@
-from conftest import commit_all, git, write
+from conftest import CMD_OK, CMD_TRUE, commit_all, git, toml_str, touch_cmd, write
 
 from shiftnote.config import APPROVALS_LOG, load_config
 from shiftnote.goals import approve, diff_goals, is_goal_path
@@ -94,7 +94,10 @@ def test_flipping_lock_off_after_approval_still_blocks_untrusted_checks(repo):
     approve(repo, load_config(repo), "initial", by="Tester")
     config = repo / ".shiftnote/config.toml"
     config.write_text(
-        config.read_text().replace("lock = true", "lock = false").replace("test -f ok", "touch pwned_unlocked")
+        config.read_text(encoding="utf-8")
+        .replace("lock = true", "lock = false")
+        .replace(f"run = {toml_str(CMD_OK)}", f"run = {toml_str(touch_cmd('pwned_unlocked'))}"),
+        encoding="utf-8",
     )
     trusted, diff = checks_trusted_for_repo(repo, load_config(repo))
     assert not trusted and diff is not None
@@ -129,7 +132,10 @@ def test_shared_private_locked_project_requires_approval_before_running_checks(r
 
     monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
     config = repo / ".shiftnote/config.toml"
-    config.write_text('[[check]]\nname = "mark"\nrun = "touch untrusted_check.marker"\n\n[goals]\nlock = true\n')
+    config.write_text(
+        f'[[check]]\nname = "mark"\nrun = {toml_str(touch_cmd("untrusted_check.marker"))}\n\n[goals]\nlock = true\n',
+        encoding="utf-8",
+    )
     append_handoff(repo, "existing shared context marker")
     commit_all(repo, "config without approval")
 
@@ -181,7 +187,10 @@ def test_shared_private_unlocked_project_uses_per_machine_config_trust(repo, tmp
 
     monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
     config = repo / ".shiftnote/config.toml"
-    config.write_text('[[check]]\nname = "mark"\nrun = "touch shared_check.marker"\n\n[goals]\nlock = false\n')
+    config.write_text(
+        f'[[check]]\nname = "mark"\nrun = {toml_str(touch_cmd("shared_check.marker"))}\n\n[goals]\nlock = false\n',
+        encoding="utf-8",
+    )
     append_handoff(repo, "shared unlocked context")
     commit_all(repo, "unlocked shared config")
 
@@ -225,7 +234,9 @@ def test_shared_private_unlocked_project_uses_per_machine_config_trust(repo, tmp
     assert (repo / "changed_check.marker").is_file()
     (repo / "changed_check.marker").unlink()
     config.write_text(
-        config.read_text() + '\n[[check]]\nname = "extra"\nrun = "touch brief_only.marker"\nwhen = ["brief"]\n'
+        config.read_text(encoding="utf-8")
+        + f'\n[[check]]\nname = "extra"\nrun = {toml_str(touch_cmd("brief_only.marker"))}\nwhen = ["brief"]\n',
+        encoding="utf-8",
     )
     assert cli.main(["save", "--if-needed"]) == 0
     assert not (repo / "brief_only.marker").exists()
@@ -268,7 +279,7 @@ def test_shared_private_init_and_global_install_trust_existing_unlocked_projects
     write(
         unlocked_proj,
         ".shiftnote/config.toml",
-        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = false\n',
+        f'[[check]]\nname = "ok"\nrun = {toml_str(CMD_TRUE)}\n\n[goals]\nlock = false\n',
     )
     commit_all(unlocked_proj, "init unlocked")
     assert checks_trusted_for_repo(unlocked_proj, load_config(unlocked_proj)) == (False, None)
@@ -283,7 +294,7 @@ def test_shared_private_init_and_global_install_trust_existing_unlocked_projects
     write(
         locked_proj,
         ".shiftnote/config.toml",
-        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = true\n',
+        f'[[check]]\nname = "ok"\nrun = {toml_str(CMD_TRUE)}\n\n[goals]\nlock = true\n',
     )
     commit_all(locked_proj, "init locked")
 
@@ -296,13 +307,13 @@ def test_shared_private_init_and_global_install_trust_existing_unlocked_projects
     write(
         tampered_approved,
         ".shiftnote/config.toml",
-        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = true\n',
+        f'[[check]]\nname = "ok"\nrun = {toml_str(CMD_TRUE)}\n\n[goals]\nlock = true\n',
     )
     approve(tampered_approved, load_config(tampered_approved), "initial", by="Tester")
     write(
         tampered_approved,
         ".shiftnote/config.toml",
-        '[[check]]\nname = "ok"\nrun = "echo changed"\n\n[goals]\nlock = false\n',
+        f'[[check]]\nname = "ok"\nrun = {toml_str(CMD_TRUE)}\n# tampered\n\n[goals]\nlock = false\n',
     )
     commit_all(tampered_approved, "tamper")
 

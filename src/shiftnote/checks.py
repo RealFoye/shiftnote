@@ -15,7 +15,11 @@ from .config import Check, Config
 from .user import current_runtime
 
 TAIL_LINES = 20
-_UNAVAILABLE_RE = re.compile(r"(?i)(?:exec format error|cannot execute binary file|bad interpreter|command not found)")
+_UNAVAILABLE_RE = re.compile(
+    r"(?i)(?:exec format error|cannot execute binary file|bad interpreter|command not found|"
+    r"is not recognized as an internal or external command|not recognized as the name of a cmdlet|"
+    r"the system cannot find the (?:file|path) specified)"
+)
 
 
 @dataclass
@@ -53,7 +57,7 @@ class CheckResult:
 
 
 def _unavailable_reason(code: int | None, text: str) -> str | None:
-    if code == 127:
+    if code == 127 or (os.name == "nt" and code == 9009):
         return "command not found in this environment"
     if code == 126:
         return "command cannot execute in this environment"

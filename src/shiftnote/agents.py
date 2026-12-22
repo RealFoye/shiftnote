@@ -277,7 +277,7 @@ class Codex(Adapter):
             inp.tool_kind = "edit"
             direct = _str(args.get("file_path")) or _str(args.get("path"))
             inp.paths = [direct] if direct else paths_from_patch(_text(args.get("command") or args.get("input")))
-        elif tool == "Bash":
+        elif tool in ("Bash", "command_execution"):
             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
             if event == "post-tool-use":
                 inp.exit_code, inp.output = tool_result(payload.get("tool_response"))

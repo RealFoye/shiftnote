@@ -4,7 +4,17 @@ import subprocess
 import sys
 
 import pytest
-from conftest import commit_all, git, venv_bin, write
+from conftest import (
+    CMD_FALSE,
+    CMD_OK,
+    commit_all,
+    git,
+    minimal_path,
+    toml_str,
+    venv_bin,
+    write,
+    write_shiftnote_shim,
+)
 
 from shiftnote import cli
 from shiftnote.config import APPROVED_PATH
@@ -14,7 +24,14 @@ from shiftnote.scaffold import BLOCK_START, init
 def shiftnote(repo, *args, stdin=subprocess.DEVNULL):
     env = {**os.environ, "PATH": venv_bin() + os.pathsep + os.environ.get("PATH", "")}
     return subprocess.run(
-        [sys.executable, "-m", "shiftnote", *args], cwd=repo, stdin=stdin, capture_output=True, text=True, env=env
+        [sys.executable, "-m", "shiftnote", *args],
+        cwd=repo,
+        stdin=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
     )
 
 
@@ -76,13 +93,15 @@ def test_commands_need_init(tmp_path):
 
 def test_init_is_idempotent_and_keeps_agents_md(tmp_path):
     git(tmp_path, "init", "-q")
-    (tmp_path / "AGENTS.md").write_text("# Rules\n\nUse tabs.\n")
+    (tmp_path / "AGENTS.md").write_text("# Rules\n\nUse tabs.\n", encoding="utf-8")
     init(tmp_path, "zh")
     init(tmp_path, "zh")
-    agents = (tmp_path / "AGENTS.md").read_text()
+    agents = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     assert agents.startswith("# Rules\n\nUse tabs.") and agents.count(BLOCK_START) == 1
-    assert "交接协议" in agents and "## 当前卡点" in (tmp_path / "HANDOFF.md").read_text()
-    assert "[[check]]" not in (tmp_path / ".shiftnote/config.toml").read_text().replace("# [[check]]", "")
+    assert "交接协议" in agents and "## 当前卡点" in (tmp_path / "HANDOFF.md").read_text(encoding="utf-8")
+    assert "[[check]]" not in (tmp_path / ".shiftnote/config.toml").read_text(encoding="utf-8").replace(
+        "# [[check]]", ""
+    )
 
 
 def test_install_claude_code_merges_and_is_idempotent(in_repo):
@@ -182,10 +201,8 @@ def test_doctor_fails_without_the_protocol_block(in_repo, capsys):
 
 def test_doctor_ends_with_a_verdict_an_agent_can_read(in_repo, capsys, monkeypatch, tmp_path):
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "shiftnote").write_text("#!/bin/sh\n")
-    (bin_dir / "shiftnote").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    write_shiftnote_shim(bin_dir, mode="noop")
+    monkeypatch.setenv("PATH", minimal_path(bin_dir))
     assert cli.main(["doctor"]) == 0
     assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("Result: PASS.")
 
@@ -201,7 +218,12 @@ def test_shared_install_replaces_local_claude_hooks_but_keeps_other_settings(in_
 
 def test_ci_runs_each_check_once_even_when_limited_to_brief(repo):
     config = repo / ".shiftnote/config.toml"
-    config.write_text(config.read_text().replace('run = "test -f ok"', 'run = "false"\nwhen = ["brief"]'))
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            f"run = {toml_str(CMD_OK)}", f'run = {toml_str(CMD_FALSE)}\nwhen = ["brief"]'
+        ),
+        encoding="utf-8",
+    )
     result = shiftnote(repo, "check")
     assert result.returncode == 1 and "ok: FAIL" in result.stdout
     assert result.stdout.count("env: pass") == 1

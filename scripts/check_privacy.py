@@ -175,14 +175,28 @@ def scan_text(path: str, text: str) -> list[Hit]:
 
 def _git_files(root: Path) -> list[str] | None:
     try:
-        inside = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=root, capture_output=True,
-                                text=True, check=False)  # fmt: skip
+        inside = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except FileNotFoundError:
         return None
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         return None
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True,
-                         check=True).stdout.strip()  # fmt: skip
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout.strip()
     if Path(top).resolve() != root.resolve():
         return None  # a folder inside some other repository: walk it instead of scanning the outer repository
     out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root,

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -50,6 +51,18 @@ def sha256(data: bytes) -> str:
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def ensure_utf8_stdio() -> None:
+    """Force UTF-8 on standard streams so non-ASCII handoffs and paths work on Windows codepages."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                if (getattr(stream, "encoding", "") or "").lower() != "utf-8":
+                    reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 def load_json(path: Path) -> dict | None:

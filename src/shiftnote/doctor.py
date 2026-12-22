@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import gitutil, handoff
 from .config import AGENTS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, STATUS_PATH, ConfigError, load_config
-from .install import VENV_SHIFTNOTE, global_file_info, has_global_hooks, non_interactive_shiftnote
+from .install import find_venv_shiftnote, global_file_info, has_global_hooks, non_interactive_shiftnote
 from .record import list_conflicts, load_status
 from .scaffold import BLOCK_START
 from .session import list_records
@@ -314,8 +314,8 @@ def diagnose(root: Path | None, *, initialized: bool = True, agent: str | None =
     on_path = non_interactive_shiftnote()
     if on_path:
         findings.append(Finding("ok", f"shiftnote found on PATH: {on_path}"))
-    elif (root / VENV_SHIFTNOTE).is_file():
-        findings.append(Finding("ok", f"shiftnote found in {VENV_SHIFTNOTE} (shared hooks fall back to it)"))
+    elif venv_cmd := find_venv_shiftnote(root):
+        findings.append(Finding("ok", f"shiftnote found in {venv_cmd} (shared hooks fall back to it)"))
     else:
         findings.append(Finding("fail", "shiftnote is neither on PATH nor in .venv: shared hooks will do nothing",
                                 "pip install shiftnote"))  # fmt: skip

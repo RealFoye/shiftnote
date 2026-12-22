@@ -34,6 +34,7 @@ ANTIGRAVITY_KEY = "shiftnote"
 
 # Where shared hooks look for shiftnote: on PATH, else the project's own virtualenv.
 VENV_SHIFTNOTE = ".venv/bin/shiftnote"
+VENV_SHIFTNOTE_WIN = ".venv/Scripts/shiftnote.exe"
 
 GIT_HOOK = f"""\
 #!/bin/sh
@@ -42,25 +43,47 @@ if command -v shiftnote >/dev/null 2>&1; then
   exec shiftnote check --staged
 elif [ -x {VENV_SHIFTNOTE} ]; then
   exec {VENV_SHIFTNOTE} check --staged
+elif [ -x {VENV_SHIFTNOTE_WIN} ]; then
+  exec {VENV_SHIFTNOTE_WIN} check --staged
 fi
 echo "shiftnote not found; skipping the goal-layer check" >&2
 """
 
 
-def _command(local: bool) -> str | None:
+def _is_windows(windows: bool | None = None) -> bool:
+    return (os.name == "nt") if windows is None else windows
+
+
+def find_venv_shiftnote(root: Path, *, windows: bool | None = None) -> str | None:
+    """Project-local virtualenv executable for shiftnote, if present."""
+    candidates = (VENV_SHIFTNOTE_WIN, VENV_SHIFTNOTE) if _is_windows(windows) else (VENV_SHIFTNOTE, VENV_SHIFTNOTE_WIN)
+    for rel in candidates:
+        if (root / rel).is_file():
+            return rel
+    return None
+
+
+def _command(local: bool, *, windows: bool | None = None) -> str | None:
     """The shiftnote command for --local hooks: this interpreter. Shared hooks resolve it at run time."""
-    return f"{shlex.quote(sys.executable)} -m shiftnote" if local else None
+    if not local:
+        return None
+    if _is_windows(windows):
+        exe = sys.executable.replace('"', '\\"')
+        return f'"{exe}" -m shiftnote'
+    return f"{shlex.quote(sys.executable)} -m shiftnote"
 
 
-def hook_command(cmd: str | None, args: str) -> str:
+def hook_command(cmd: str | None, args: str, *, windows: bool | None = None) -> str:
     """Shell command for one hook.
 
-    Shared hooks are committed and run on every collaborator's machine, so they find shiftnote at run time:
-    on PATH, else in the project's .venv. Without either they do nothing and exit 0, so a collaborator who
-    has not installed shiftnote sees no hook errors.
+    On POSIX, shared hooks are wrapped in ``sh -c`` so collaborators without shiftnote see no hook errors and
+    ``.venv/bin/shiftnote`` works as a fallback. On Windows, hooks invoke ``shiftnote`` directly so the same
+    command runs identically under cmd.exe, PowerShell, and Git Bash without stdin re-encoding.
     """
     if cmd:
         return f"{cmd} {args}"
+    if _is_windows(windows):
+        return f"shiftnote {args}"
     return (
         f"sh -c 'if command -v shiftnote >/dev/null 2>&1; then exec shiftnote {args}; "
         f"elif [ -x {VENV_SHIFTNOTE} ]; then exec {VENV_SHIFTNOTE} {args}; fi'"
@@ -70,59 +93,82 @@ def hook_command(cmd: str | None, args: str) -> str:
 GLOBAL = "global"  # pass as cmd: hooks for the agent's user settings
 
 
-def global_hook_command(args: str) -> str:
+def global_hook_command(args: str, *, windows: bool | None = None) -> str:
     """Shell command for a global hook: shiftnote on PATH, told it runs as a global hook.
 
     No fallback to a project's .venv: a global hook runs in every project, and a repository must not be able
-    to put its own `shiftnote` in the way. Without shiftnote on PATH it does nothing and exits 0.
+    to put its own `shiftnote` in the way.
     """
+    if _is_windows(windows):
+        return f"shiftnote {args} --global"
     return f"sh -c 'command -v shiftnote >/dev/null 2>&1 && exec env {SCOPE_ENV}=global shiftnote {args}; exit 0'"
 
 
-def _handler(cmd: str | None, agent: str, event: str, timeout: int | None = None) -> dict:
+def _handler(
+    cmd: str | None, agent: str, event: str, timeout: int | None = None, *, windows: bool | None = None
+) -> dict:
     args = f"hook {agent} {event}"
-    handler = {"type": "command", "command": global_hook_command(args) if cmd == GLOBAL else hook_command(cmd, args)}
+    command = global_hook_command(args, windows=windows) if cmd == GLOBAL else hook_command(cmd, args, windows=windows)
+    handler = {"type": "command", "command": command}
     if timeout:
         handler["timeout"] = timeout
     return handler
 
 
-def claude_code_hooks(cmd: str | None) -> dict[str, list[dict]]:
+def claude_code_hooks(cmd: str | None, *, windows: bool | None = None) -> dict[str, list[dict]]:
     a = "claude-code"
     return {
-        "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
-        "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [_handler(cmd, a, "pre-tool-use")]}],
+        "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900, windows=windows)]}],
+        "PreToolUse": [
+            {
+                "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+                "hooks": [_handler(cmd, a, "pre-tool-use", windows=windows)],
+            }
+        ],
         # Edits fire too, so a handoff change is credited to the session that made it straight away.
         "PostToolUse": [
-            {"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}
+            {
+                "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+                "hooks": [_handler(cmd, a, "post-tool-use", 60, windows=windows)],
+            }
         ],
-        "PostToolUseFailure": [{"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60)]}],
-        "Stop": [{"hooks": [_handler(cmd, a, "stop", 900)]}],
+        "PostToolUseFailure": [
+            {"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60, windows=windows)]}
+        ],
+        "Stop": [{"hooks": [_handler(cmd, a, "stop", 900, windows=windows)]}],
         # The turn ended on an API error such as a usage limit: note it for the next session's brief.
-        "StopFailure": [{"hooks": [_handler(cmd, a, "stop-failure", 60)]}],
+        "StopFailure": [{"hooks": [_handler(cmd, a, "stop-failure", 60, windows=windows)]}],
     }
 
 
-def codex_hooks(cmd: str | None) -> dict[str, list[dict]]:
+def codex_hooks(cmd: str | None, *, windows: bool | None = None) -> dict[str, list[dict]]:
     a = "codex"
+    post_matcher = (
+        "Bash|command_execution|apply_patch|Edit|Write" if _is_windows(windows) else "Bash|apply_patch|Edit|Write"
+    )
     return {
-        "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900)]}],
-        "PreToolUse": [{"matcher": "apply_patch|Edit|Write", "hooks": [_handler(cmd, a, "pre-tool-use", 60)]}],
-        "PostToolUse": [{"matcher": "Bash|apply_patch|Edit|Write", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}],
-        "Stop": [{"hooks": [_handler(cmd, a, "stop", 900)]}],
+        "SessionStart": [{"hooks": [_handler(cmd, a, "session-start", 900, windows=windows)]}],
+        "PreToolUse": [
+            {"matcher": "apply_patch|Edit|Write", "hooks": [_handler(cmd, a, "pre-tool-use", 60, windows=windows)]}
+        ],
+        "PostToolUse": [{"matcher": post_matcher, "hooks": [_handler(cmd, a, "post-tool-use", 60, windows=windows)]}],
+        "Stop": [{"hooks": [_handler(cmd, a, "stop", 900, windows=windows)]}],
     }
 
 
-def antigravity_hooks(cmd: str | None) -> dict:
+def antigravity_hooks(cmd: str | None, *, windows: bool | None = None) -> dict:
     # No PreToolUse guard: Antigravity's "allow" semantics for a pass-through answer are not documented,
     # and a wrong answer could change the user's permission prompts.
     a = "antigravity"
     return {
-        "SessionStart": [_handler(cmd, a, "session-start", 900)],
+        "SessionStart": [_handler(cmd, a, "session-start", 900, windows=windows)],
         "PostToolUse": [
-            {"matcher": "run_command|edit_file|write_file", "hooks": [_handler(cmd, a, "post-tool-use", 60)]}
+            {
+                "matcher": "run_command|edit_file|write_file",
+                "hooks": [_handler(cmd, a, "post-tool-use", 60, windows=windows)],
+            }
         ],
-        "Stop": [_handler(cmd, a, "stop", 900)],
+        "Stop": [_handler(cmd, a, "stop", 900, windows=windows)],
     }
 
 
@@ -137,7 +183,7 @@ def _is_ours(handler: object) -> bool:
 
 
 def is_global_hook(command: str) -> bool:
-    return f"{SCOPE_ENV}=global shiftnote hook " in command
+    return f"{SCOPE_ENV}=global shiftnote hook " in command or ("shiftnote hook " in command and " --global" in command)
 
 
 def _without_ours(groups: list) -> list:
@@ -339,7 +385,9 @@ def _has_other_hooks(agent: str, path: Path) -> bool:
 
 
 def non_interactive_shiftnote() -> str | None:
-    """Resolve ``shiftnote`` via POSIX ``sh -c 'command -v shiftnote'``, matching global hooks."""
+    """Resolve ``shiftnote`` the same way global hooks do: ``shutil.which`` on Windows, POSIX ``sh -c`` elsewhere."""
+    if os.name == "nt":
+        return shutil.which("shiftnote")
     try:
         proc = subprocess.run(
             ["sh", "-c", "command -v shiftnote"],
@@ -471,12 +519,13 @@ def preview_global(
     cfg_file = config_path()
     cfg_source = "XDG_CONFIG_HOME" if os.environ.get("XDG_CONFIG_HOME") else "default"
 
+    resolve_label = "PATH" if os.name == "nt" else "`sh -c 'command -v shiftnote'`"
     lines = [
         f"preview: system={platform.system()} ({platform.machine()}), python={sys.executable} ({py_ver}), env={rt}",
         f"preview: target agent(s): {', '.join(agents)}"
         + (f" (leaving untouched: {', '.join(untouched)})" if untouched else ""),
-        "preview: command resolution (`sh -c 'command -v shiftnote'`): "
-        + (resolved_cmd if resolved_cmd else "NOT FOUND on PATH (global hooks will exit 0 without running)"),
+        f"preview: command resolution ({resolve_label}): "
+        + (resolved_cmd if resolved_cmd else "NOT FOUND on PATH (global hooks will not run)"),
         f"preview: user config ({cfg_source}): {_shown(cfg_file)} "
         + ("(update)" if cfg_file.is_file() else "(create)"),
         f"preview: folders: {', '.join(map(str, old.folders)) if old and old.folders else '(none)'} "

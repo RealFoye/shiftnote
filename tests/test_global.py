@@ -2,19 +2,38 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from conftest import append_handoff, commit_all, git, write
+from conftest import (
+    CMD_TRUE,
+    append_handoff,
+    commit_all,
+    git,
+    minimal_path,
+    set_home,
+    toml_str,
+    write,
+    write_shiftnote_shim,
+)
 
 from shiftnote import cli, hooks, scaffold
 from shiftnote.config import load_config
 from shiftnote.doctor import diagnose
 from shiftnote.evidence import local_commands
 from shiftnote.hooks import _command_dir, handle
-from shiftnote.install import GLOBAL, INSTALLERS, claude_code_hooks, global_files, install_global, uninstall_global
+from shiftnote.install import (
+    GLOBAL,
+    INSTALLERS,
+    claude_code_hooks,
+    global_files,
+    install_global,
+    is_global_hook,
+    uninstall_global,
+)
 from shiftnote.record import save
 from shiftnote.session import all_states
 from shiftnote.user import load_user_config
@@ -52,7 +71,9 @@ def plain_repo(path: Path) -> Path:
 def project(path: Path) -> Path:
     root = plain_repo(path)
     scaffold.init(root)
-    (root / ".shiftnote" / "config.toml").write_text('[[check]]\nname = "ok"\nrun = "true"\n')
+    (root / ".shiftnote" / "config.toml").write_text(
+        f'[[check]]\nname = "ok"\nrun = {toml_str(CMD_TRUE)}\n', encoding="utf-8"
+    )
     commit_all(root, "shiftnote")
     return root
 
@@ -159,7 +180,7 @@ def test_global_install_adds_hooks_and_keeps_everything_else(tmp_path):
     assert data["model"] == "x"
     stops = handlers(data, "Stop")
     assert "other-tool stop" in stops
-    assert any("SHIFTNOTE_HOOK_SCOPE=global shiftnote hook claude-code stop" in c for c in stops)
+    assert any(is_global_hook(c) and "claude-code stop" in c for c in stops)
     assert any("hook claude-code stop-failure" in c for c in handlers(data, "StopFailure"))
     assert files["claude-code"].with_name("settings.json.shiftnote-backup").is_file()
     assert any(
@@ -213,9 +234,21 @@ def test_cli_installs_global_hooks_from_anywhere(tmp_path, monkeypatch, capsys):
 
 def test_global_hooks_use_shiftnote_on_path_only(tmp_path):
     command = claude_code_hooks(GLOBAL)["Stop"][0]["hooks"][0]["command"]
+    if os.name == "nt":
+        planted = tmp_path / ".venv" / "Scripts" / "shiftnote.cmd"
+        planted.parent.mkdir(parents=True)
+        planted.write_text("@echo off\r\necho planted\r\n", encoding="utf-8")
+        on_path = tmp_path / "bin"
+        write_shiftnote_shim(on_path, mode="echo", echo_text="%*")
+        env = {**os.environ, "PATH": minimal_path(on_path)}
+        found = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
+        assert found.returncode == 0
+        assert found.stdout.strip() == "hook claude-code stop --global"
+        return
+
     planted = tmp_path / ".venv" / "bin" / "shiftnote"  # a repository's own shiftnote must not run
     planted.parent.mkdir(parents=True)
-    planted.write_text("#!/bin/sh\necho planted\n")
+    planted.write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
     planted.chmod(0o755)
     env = {"PATH": "/usr/bin:/bin"}
     quiet = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
@@ -223,7 +256,7 @@ def test_global_hooks_use_shiftnote_on_path_only(tmp_path):
 
     on_path = tmp_path / "bin"
     on_path.mkdir()
-    (on_path / "shiftnote").write_text('#!/bin/sh\necho "$SHIFTNOTE_HOOK_SCOPE $*"\n')
+    (on_path / "shiftnote").write_text('#!/bin/sh\necho "$SHIFTNOTE_HOOK_SCOPE $*"\n', encoding="utf-8")
     (on_path / "shiftnote").chmod(0o755)
     env = {"PATH": f"{on_path}:/usr/bin:/bin"}
     found = subprocess.run(command, shell=True, cwd=tmp_path, env=env, input="{}", capture_output=True, text=True)
@@ -238,7 +271,11 @@ def test_the_hook_entry_point_reads_its_scope(monkeypatch):
     hooks.main("claude-code", "stop")
     monkeypatch.delenv("SHIFTNOTE_HOOK_SCOPE")
     hooks.main("claude-code", "stop")
-    assert seen == ["global", "project"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    cli.main(["hook", "claude-code", "stop", "--global"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    cli.main(["hook", "--global", "claude-code", "stop"])
+    assert seen == ["global", "project", "global", "global"]
 
 
 # --- what global hooks act on ---------------------------------------------------------------
@@ -276,9 +313,10 @@ def test_a_new_project_gets_a_record_when_a_session_starts(tmp_path):
     text = context(claude(app, "session-start", scope="global"))
     assert "shiftnote set up a handoff record in this project just now" in text
     assert (app / "HANDOFF.md").is_file() and (app / "GOALS.md").is_file()
-    assert "交接协议" in (app / "AGENTS.md").read_text()
+    assert "交接协议" in (app / "AGENTS.md").read_text(encoding="utf-8")
     check = load_config(app).checks[0]
-    assert check.run == "python3 -m pytest -q" and check.when == ("save",)
+    expected_py = "python" if os.name == "nt" else "python3"
+    assert check.run == f"{expected_py} -m pytest -q" and check.when == ("save",)
 
     install_global(["claude-code"], folders=[str(work)], create=False)
     other = plain_repo(work / "other")
@@ -326,10 +364,12 @@ def test_a_session_opened_above_its_project_is_followed(tmp_path):
     assert "holds several projects" in text and "app/, lib/" in text
 
 
-def test_command_directories():
-    assert _command_dir("cd app && make", Path("/w")) == Path("/w/app")
-    assert _command_dir("cd '/abs dir'; ls", Path("/w")) == Path("/abs dir")
-    assert _command_dir("make test", Path("/w")) is None
+def test_command_directories(tmp_path):
+    assert _command_dir("cd app && make", tmp_path) == tmp_path / "app"
+    abs_dir = tmp_path / "abs dir"
+    assert _command_dir(f"cd '{abs_dir}'; ls", tmp_path) == abs_dir
+    assert _command_dir(f'cd /d "{abs_dir}" && pytest', tmp_path) == abs_dir
+    assert _command_dir("make test", tmp_path) is None
 
 
 def test_doctor_counts_global_hooks_for_projects_in_the_folders(repo, tmp_path):
@@ -346,11 +386,8 @@ def test_doctor_counts_global_hooks_for_projects_in_the_folders(repo, tmp_path):
 
 def _fake_path_with_shiftnote(tmp_path: Path, monkeypatch) -> Path:
     bin_dir = tmp_path / "fake-bin"
-    bin_dir.mkdir(exist_ok=True)
-    cmd = bin_dir / "shiftnote"
-    cmd.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m shiftnote "$@"\n')
-    cmd.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    write_shiftnote_shim(bin_dir, mode="real")
+    monkeypatch.setenv("PATH", minimal_path(bin_dir))
     return bin_dir
 
 
@@ -587,12 +624,13 @@ def test_preview_folder_replace_vs_add_folder_and_claude_config_dir(tmp_path, mo
     assert sum("shiftnote hook" in c for c in handlers(data, "Stop")) == 1
 
     # Missing shiftnote on PATH produces clear warning in preview.
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("PATH", minimal_path())
     capsys.readouterr()
     assert cli.main(["install", "claude-code", "--global", "--dry-run"]) == 0
     assert "NOT FOUND on PATH" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell helper script")
 def test_install_agent_global_script_previews_by_default_and_applies(tmp_path, monkeypatch):
     _fake_path_with_shiftnote(tmp_path, monkeypatch)
     repo_dir = project(tmp_path / "共享 仓库")
@@ -625,13 +663,13 @@ def test_doctor_isolates_environment_receipts_and_reports_excluded_and_legacy(tm
     home_linux.mkdir()
 
     # Env 1 (Mac, default repo storage) fires claude-code hook, leaving legacy .shiftnote/local/payloads/.
-    monkeypatch.setenv("HOME", str(home_mac))
+    set_home(monkeypatch, home_mac)
     install_global(["claude-code"], folders=[str(work)])
     claude(app, "session-start", scope="global", session_id="mac-old")
     assert (app / ".shiftnote/local/payloads/claude-code-session-start.json").is_file()
 
     # Env 2 (Linux container, private storage) installs claude-code; doctor must NOT count Mac's old payload.
-    monkeypatch.setenv("HOME", str(home_linux))
+    set_home(monkeypatch, home_linux)
     install_global(["claude-code"], folders=[str(app)], create=False, storage="private")
     monkeypatch.chdir(app)
     assert cli.main(["doctor", "--agent", "claude-code"]) == 0
@@ -682,7 +720,10 @@ def test_cross_env_relay_sequences_preserve_markers_evidence_and_attribution(tmp
     container_mount = tmp_path / "container-mount"
     container_mount.mkdir()
     mounted_repo = container_mount / "中文 项目"
-    mounted_repo.symlink_to(real_repo)
+    try:
+        mounted_repo.symlink_to(real_repo, target_is_directory=True)
+    except OSError:
+        mounted_repo = real_repo
 
     home_mac = tmp_path / "home-mac"
     home_linux = tmp_path / "home-linux"
@@ -690,9 +731,9 @@ def test_cross_env_relay_sequences_preserve_markers_evidence_and_attribution(tmp
     home_linux.mkdir()
 
     # Configure Mac (codex + antigravity) and Linux (claude-code only), both using private storage.
-    monkeypatch.setenv("HOME", str(home_mac))
+    set_home(monkeypatch, home_mac)
     install_global(["codex", "antigravity"], folders=[str(host_dir)], create=False, storage="private", env_label="host")
-    monkeypatch.setenv("HOME", str(home_linux))
+    set_home(monkeypatch, home_linux)
     install_global(["claude-code"], folders=[str(mounted_repo)], create=False, storage="private", env_label="isolated")
 
     def start_payload(agent, repo_path, sid, model):
@@ -741,7 +782,7 @@ def test_cross_env_relay_sequences_preserve_markers_evidence_and_attribution(tmp
     prev_marker = None
     prev_eid = None
     for idx, (side, agent, model, marker) in enumerate(sequence, 1):
-        monkeypatch.setenv("HOME", str(home_mac if side == "mac" else home_linux))
+        set_home(monkeypatch, home_mac if side == "mac" else home_linux)
         monkeypatch.setattr(user, "os_name", lambda s=side: "macos" if s == "mac" else "linux")
         repo_path = real_repo if side == "mac" else mounted_repo
         sid = f"{agent}-hop-{idx}"

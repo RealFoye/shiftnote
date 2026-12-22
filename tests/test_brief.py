@@ -1,6 +1,6 @@
 import json
 
-from conftest import commit_all, git, write
+from conftest import CMD_OK, CMD_TRUE, commit_all, git, toml_str, write
 
 from shiftnote.brief import build_brief
 from shiftnote.config import STATUS_PATH, load_config
@@ -114,7 +114,12 @@ def test_session_marker_is_local(repo):
 
 def test_slow_checks_are_not_rerun_at_brief(repo):
     config = repo / ".shiftnote/config.toml"
-    config.write_text(config.read_text().replace('run = "test -f ok"', 'run = "test -f ok"\nwhen = ["save"]'))
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            f"run = {toml_str(CMD_OK)}", f'run = {toml_str(CMD_OK)}\nwhen = ["save"]'
+        ),
+        encoding="utf-8",
+    )
     save(repo, load_config(repo))
     assert "not re-run here; last save: pass" in check_line(brief(repo), "ok")
 
@@ -137,7 +142,10 @@ def test_needs_save(repo):
     commit_all(repo, "v3")
     assert not needs_save(repo, cfg)  # ... so committing that same code needs no new run
     config = repo / ".shiftnote/config.toml"
-    config.write_text(config.read_text().replace("test -f ok", "test -e ok"))
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(f"run = {toml_str(CMD_OK)}", f"run = {toml_str(CMD_TRUE)}"),
+        encoding="utf-8",
+    )
     assert needs_save(repo, load_config(repo))
 
 

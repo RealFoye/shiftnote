@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -216,7 +217,12 @@ files = []
 
 def detect_test_command(root: Path) -> str | None:
     if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "setup.py").is_file():
-        python = ".venv/bin/python" if (root / ".venv" / "bin" / "python").exists() else "python3"
+        if (root / ".venv" / "bin" / "python").exists():
+            python = ".venv/bin/python"
+        elif (root / ".venv" / "Scripts" / "python.exe").exists():
+            python = r".venv\Scripts\python.exe"
+        else:
+            python = "python" if os.name == "nt" else "python3"
         return f"{python} -m pytest -q"
     package = root / "package.json"
     if package.is_file():
@@ -240,7 +246,11 @@ def detect_test_command(root: Path) -> str | None:
 
 def config_text(test_command: str | None, *, auto: bool = False) -> str:
     template = CONFIG_CHECK_AUTO if auto else CONFIG_CHECK
-    body = template.format(run=test_command.replace('"', '\\"')) if test_command else CONFIG_EXAMPLE
+    if test_command:
+        escaped = test_command.replace("\\", "\\\\").replace('"', '\\"')
+        body = template.format(run=escaped)
+    else:
+        body = CONFIG_EXAMPLE
     return CONFIG_HEAD + body + CONFIG_TAIL
 
 
@@ -274,7 +284,10 @@ def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
     existing = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""
     if ignore_line not in existing.split():
         ignore.parent.mkdir(parents=True, exist_ok=True)
-        ignore.write_text(existing + ("" if not existing or existing.endswith("\n") else "\n") + ignore_line + "\n")
+        ignore.write_text(
+            existing + ("" if not existing or existing.endswith("\n") else "\n") + ignore_line + "\n",
+            encoding="utf-8",
+        )
         done.append(f"{'updated' if existing else 'created'} {STATE_DIR}/.gitignore")
     _write_new(root, GOALS_PATH, GOALS[lang], done)
     _write_new(root, HANDOFF_PATH, HANDOFF[lang], done)

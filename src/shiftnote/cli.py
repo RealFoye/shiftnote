@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -29,7 +31,7 @@ from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
 from .user import STORAGE_MODES, trust_config
-from .util import LockError
+from .util import LockError, ensure_utf8_stdio
 
 NOT_A_TTY = (
     "shiftnote approve must be run by a human in an interactive terminal.\n"
@@ -148,6 +150,12 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("hook", help="entry point for agent hooks (reads the hook payload on stdin)")
     p.add_argument("agent", choices=sorted(ADAPTERS))
     p.add_argument("event", choices=EVENTS)
+    p.add_argument(
+        "--global",
+        dest="global_scope",
+        action="store_true",
+        help="run as a global hook (equivalent to SHIFTNOTE_HOOK_SCOPE=global)",
+    )
     return parser
 
 
@@ -227,6 +235,8 @@ def _command_string(parts: list[str]) -> str:
         parts = parts[1:]
     if len(parts) == 1:
         return parts[0]  # a single argument is taken as a shell string: shiftnote run "pytest -q | tail"
+    if os.name == "nt":
+        return subprocess.list2cmdline(parts)
     return shlex.join(parts)
 
 
@@ -371,9 +381,10 @@ def cmd_install_global(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_stdio()
     args = _parser().parse_args(argv)
     if args.command == "hook":
-        return hooks.main(args.agent, args.event)
+        return hooks.main(args.agent, args.event, scope="global" if args.global_scope else None)
     if args.command == "install" and args.global_:
         return cmd_install_global(args)
     if args.command == "install":

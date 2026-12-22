@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import append_handoff, commit_all, unlock_goals, venv_bin, write
+from conftest import CMD_OK, CMD_TRUE, append_handoff, commit_all, py_cmd, unlock_goals, venv_bin, write
 
 from shiftnote.brief import build_brief
 from shiftnote.config import load_config
@@ -17,8 +17,16 @@ from shiftnote.util import redact
 
 def shiftnote(repo, *args, env_extra=None):
     env = {**os.environ, "PATH": venv_bin() + os.pathsep + os.environ.get("PATH", ""), **(env_extra or {})}
-    return subprocess.run([sys.executable, "-m", "shiftnote", *args], cwd=repo, capture_output=True, text=True,
-                          env=env, stdin=subprocess.DEVNULL)  # fmt: skip
+    return subprocess.run(
+        [sys.executable, "-m", "shiftnote", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        stdin=subprocess.DEVNULL,
+    )
 
 
 def add_dead_end(repo, line):
@@ -34,7 +42,18 @@ def evidence_id(stderr):
 
 
 def test_run_records_evidence_and_keeps_the_exit_code(repo):
-    proc = shiftnote(repo, "run", "--agent", "cursor", "--model", "gpt-5.2", "--", "sh", "-c", "echo slow; exit 3")
+    proc = shiftnote(
+        repo,
+        "run",
+        "--agent",
+        "cursor",
+        "--model",
+        "gpt-5.2",
+        "--",
+        sys.executable,
+        "-c",
+        "import sys; print('slow'); sys.exit(3)",
+    )
     assert proc.returncode == 3 and "slow" in proc.stdout
     rec = load_evidence(repo, evidence_id(proc.stderr))
     assert rec["exit_code"] == 3 and rec["output_tail"] == "slow"
@@ -44,10 +63,10 @@ def test_run_records_evidence_and_keeps_the_exit_code(repo):
 
 def test_run_on_uncommitted_changes_keeps_a_patch(repo):
     write(repo, "src.txt", "experiment\n")
-    proc = shiftnote(repo, "run", "grep -q experiment src.txt")
+    proc = shiftnote(repo, "run", py_cmd("import sys; sys.exit(0 if 'experiment' in open('src.txt').read() else 1)"))
     rec = load_evidence(repo, evidence_id(proc.stderr))
     assert rec["dirty"] is True and rec["changed_files"] == ["src.txt"]
-    patch = (repo / rec["patch"]).read_text()
+    patch = (repo / rec["patch"]).read_text(encoding="utf-8")
     assert "+experiment" in patch
 
     # The experiment is reverted; rerunning shows the result no longer holds on this code.
@@ -58,7 +77,7 @@ def test_run_on_uncommitted_changes_keeps_a_patch(repo):
 
 
 def test_rerun_confirms_on_the_same_code(repo):
-    proc = shiftnote(repo, "run", "--", "test", "-f", "ok")
+    proc = shiftnote(repo, "run", CMD_OK)
     rerun = shiftnote(repo, "rerun", evidence_id(proc.stderr))
     assert rerun.returncode == 0
     assert "(same)" in rerun.stderr and "the same as when" in rerun.stderr
@@ -90,6 +109,12 @@ def test_rerun_unknown_id(repo):
         ("echo 'x' > out.txt && python -c 'print(1)'", False),
         ("pytest -q 'tests/a b.py'", False),
         ("unbalanced 'quote", False),
+        ("dir /b", True),
+        ("where python", True),
+        ("Get-ChildItem src", True),
+        (r"C:\Tools\git.exe status", True),
+        (r"C:\Users\me\shiftnote.exe brief", True),
+        (r"C:\Tools\pytest.exe -q", False),
     ],
 )
 def test_trivial_commands(command, trivial):
@@ -215,7 +240,7 @@ def test_no_patch_before_the_first_commit(tmp_path):
 
     git(tmp_path, "init", "-q")
     scaffold.init(tmp_path)
-    proc = shiftnote(tmp_path, "run", "true")
+    proc = shiftnote(tmp_path, "run", CMD_TRUE)
     rec = load_evidence(tmp_path, evidence_id(proc.stderr))
     assert "patch" not in rec and "no commit yet" in rec["patch_skipped"]
 
@@ -277,7 +302,14 @@ def test_edits_made_before_a_session_starts_are_credited_to_no_one(repo):
 
 def test_rerun_respects_original_subdirectory(repo):
     write(repo, "sub dir/data.txt", "test input\n")
-    first = shiftnote(repo / "sub dir", "run", "--", "test", "-f", "data.txt")
+    first = shiftnote(
+        repo / "sub dir",
+        "run",
+        "--",
+        sys.executable,
+        "-c",
+        "import os, sys; sys.exit(0 if os.path.isfile('data.txt') else 1)",
+    )
     eid = evidence_id(first.stderr)
     assert first.returncode == 0
     again = shiftnote(repo, "rerun", eid)
@@ -288,7 +320,7 @@ def test_rerun_respects_original_subdirectory(repo):
 def test_rerun_does_not_substitute_a_missing_directory(repo):
     folder = repo / "empty"
     folder.mkdir()
-    first = shiftnote(folder, "run", "true")
+    first = shiftnote(folder, "run", CMD_TRUE)
     folder.rmdir()
     again = shiftnote(repo, "rerun", evidence_id(first.stderr))
     assert again.returncode == 2 and "working directory" in again.stderr
@@ -304,7 +336,7 @@ def test_hook_records_relative_cwd_and_replays_after_promotion(repo):
             "cwd": str(repo / "nested"),
             "session_id": "hook-1",
             "tool_name": "Bash",
-            "tool_input": {"command": "test -f input.txt"},
+            "tool_input": {"command": py_cmd("import os, sys; sys.exit(0 if os.path.isfile('input.txt') else 1)")},
             "tool_response": {"stdout": ""},
         },
     )
@@ -318,7 +350,7 @@ def test_hook_records_relative_cwd_and_replays_after_promotion(repo):
 
 
 def test_rerun_distinguishes_dirty_code_from_same_commit(repo):
-    first = shiftnote(repo, "run", "--", "test", "-f", "ok")
+    first = shiftnote(repo, "run", CMD_OK)
     write(repo, "src.txt", "changed without committing\n")
     again = shiftnote(repo, "rerun", evidence_id(first.stderr))
     assert again.returncode == 0 and "(same)" in again.stderr
@@ -326,7 +358,7 @@ def test_rerun_distinguishes_dirty_code_from_same_commit(repo):
 
 
 def test_rerun_compares_inputs_before_the_command_runs(repo):
-    first = shiftnote(repo, "run", "printf 'test output' > generated.txt")
+    first = shiftnote(repo, "run", py_cmd("open('generated.txt', 'w').write('test output')"))
     (repo / "generated.txt").unlink()
     commit_all(repo, "record evidence only")
     again = shiftnote(repo, "rerun", evidence_id(first.stderr))
@@ -335,7 +367,7 @@ def test_rerun_compares_inputs_before_the_command_runs(repo):
 
 def test_rerun_cannot_confirm_a_missing_dirty_snapshot(repo):
     write(repo, "src.txt", "experiment\n")
-    proc = shiftnote(repo, "run", "true")
+    proc = shiftnote(repo, "run", CMD_TRUE)
     eid = evidence_id(proc.stderr)
     rec = load_evidence(repo, eid)
     rec["tree"] = "0" * 40  # the dirty snapshot exists only in the original clone
@@ -366,7 +398,7 @@ def test_refreshing_a_record_keeps_the_time_of_its_last_save(repo):
 
 @pytest.mark.parametrize("command", ["", "echo [redacted]"])
 def test_rerun_does_not_compare_an_incomplete_command(repo, command):
-    proc = shiftnote(repo, "run", "true")
+    proc = shiftnote(repo, "run", CMD_TRUE)
     eid = evidence_id(proc.stderr)
     rec = load_evidence(repo, eid)
     rec["command"] = command
@@ -378,7 +410,9 @@ def test_rerun_does_not_compare_an_incomplete_command(repo, command):
 
 def test_rerun_keeps_legacy_caller_directory_with_an_explicit_warning(repo):
     write(repo, "nested/input.txt", "test\n")
-    proc = shiftnote(repo / "nested", "run", "test -f input.txt")
+    proc = shiftnote(
+        repo / "nested", "run", py_cmd("import os, sys; sys.exit(0 if os.path.isfile('input.txt') else 1)")
+    )
     eid = evidence_id(proc.stderr)
     rec = load_evidence(repo, eid)
     del rec["cwd"]

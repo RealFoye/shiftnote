@@ -14,9 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Ubuntu only: GitHub often has no macOS runner to spare, and a job that never gets one is cancelled and
-        # fails the whole run. macOS runs in test-macos.yml, started by hand.
-        os: [ubuntu-latest]
+        # Ubuntu and Windows run on every push: GitHub often has no macOS runner to spare, and a job that never
+        # gets one is cancelled and fails the whole run. macOS runs in test-macos.yml, started by hand.
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v5
@@ -24,12 +24,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: |
-          python -m venv .venv
-          .venv/bin/pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev]"
       # The same commands as the tests and lint checks in AGENTS.md and .shiftnote/config.toml.
       # The tests include the privacy check (tests/test_privacy.py).
       - name: Tests
-        run: .venv/bin/python -m pytest -q
+        run: python -m pytest -q
       - name: Lint
-        run: .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+        run: |
+          python -m ruff check src tests
+          python -m ruff format --check src tests

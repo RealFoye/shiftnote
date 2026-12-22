@@ -14,7 +14,6 @@ a later agent can see, and reproduce, exactly what was tested even if the change
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 import shlex
@@ -35,8 +34,9 @@ MAX_PATCH_BYTES = 256 * 1024
 # Commands that only look around. Recording them would bury the commands that test something.
 _READ_ONLY = {
     "ls", "cat", "pwd", "echo", "printf", "head", "tail", "less", "more", "grep", "rg", "ag", "find", "fd", "wc",
-    "which", "whereis", "type", "cd", "tree", "file", "stat", "du", "df", "true", "clear", "sed", "awk", "sort",
-    "uniq", "cut", "jq", "diff", "realpath", "dirname", "basename", "date", "whoami", "uname", "open",
+    "which", "whereis", "where", "type", "cd", "tree", "file", "stat", "du", "df", "true", "clear", "sed", "awk",
+    "sort", "uniq", "cut", "jq", "diff", "realpath", "dirname", "basename", "date", "whoami", "uname", "open",
+    "dir", "get-childitem", "get-content", "get-location", "select-string", "gci", "gc", "gl", "sls",
 }  # fmt: skip
 _READ_ONLY_GIT = {"status", "log", "diff", "show", "branch", "remote", "rev-parse", "ls-files", "config", "blame",
                   "describe", "shortlog", "reflog", "tag", "stash", "fetch"}  # fmt: skip
@@ -45,7 +45,7 @@ _SEPARATORS = {"&&", "||", "|", ";", "&", "|&", ";;"}
 
 def _segments(command: str) -> list[list[str]]:
     """Words of each simple command in a shell line; operators inside quotes don't split."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
@@ -60,6 +60,14 @@ def _segments(command: str) -> list[list[str]]:
     return [seg for seg in segments if seg]
 
 
+def _command_name(token: str) -> str:
+    raw = token.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        raw = raw[1:-1]
+    name = re.split(r"[/\\]", raw)[-1].lower()
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", name)
+
+
 def is_trivial(command: str) -> bool:
     """True when every part of a shell command just reads or navigates."""
     segments = _segments(command)
@@ -70,10 +78,10 @@ def is_trivial(command: str) -> bool:
             words = words[1:]
         if not words:
             continue
-        name = os.path.basename(words[0])
+        name = _command_name(words[0])
         if name == "shiftnote":
             return True  # shiftnote records its own runs
-        if name == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT:
+        if name == "git" and len(words) > 1 and words[1].strip("\"'").lower() in _READ_ONLY_GIT:
             continue
         if name in _READ_ONLY and not (name == "sed" and "-i" in words):
             continue

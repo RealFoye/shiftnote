@@ -1,7 +1,21 @@
 import json
 
 import pytest
-from conftest import append_handoff, commit_all, git, set_config, unlock_goals, write
+from conftest import (
+    CMD_FALSE,
+    CMD_OK,
+    CMD_TRUE,
+    append_handoff,
+    commit_all,
+    exit_cmd,
+    git,
+    set_config,
+    sleep_cmd,
+    toml_str,
+    touch_cmd,
+    unlock_goals,
+    write,
+)
 
 from shiftnote.config import load_config
 from shiftnote.evidence import local_commands
@@ -245,7 +259,12 @@ def test_unapproved_check_commands_are_not_run_by_hooks(repo):
     approve(repo, load_config(repo), "initial", by="Tester")
     save(repo, load_config(repo))
     config = repo / ".shiftnote/config.toml"
-    config.write_text(config.read_text().replace("test -f ok", "touch pwned"))
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            f"run = {toml_str(CMD_OK)}", f"run = {toml_str(touch_cmd('pwned'))}"
+        ),
+        encoding="utf-8",
+    )
     write(repo, "src.txt", "v2\n")
     commit_all(repo, "feature")
     assert claude(repo, "stop") is None
@@ -356,10 +375,10 @@ def test_cross_os_checks_distinguish_skipped_unavailable_and_failed(repo, monkey
 
     config = repo / ".shiftnote/config.toml"
     config.write_text(
-        """\
+        f"""\
 [[check]]
 name = "mac-only"
-run = "true"
+run = {toml_str(CMD_TRUE)}
 os = ["macos"]
 
 [[check]]
@@ -368,8 +387,9 @@ run = "shiftnote_no_such_command_xyz_999"
 
 [[check]]
 name = "real-fail"
-run = "echo broken; exit 3"
-"""
+run = {toml_str(exit_cmd(3, "broken"))}
+""",
+        encoding="utf-8",
     )
     monkeypatch.setattr(user, "os_name", lambda: "linux")
     monkeypatch.setattr(checks, "current_runtime", lambda: {"os": "linux", "label": "isolated"})
@@ -388,7 +408,7 @@ run = "echo broken; exit 3"
     assert "UNAVAILABLE in this environment" in brief
 
     # If only the OS-skipped check is configured, `shiftnote check` passes with exit 0.
-    config.write_text('[[check]]\nname = "mac-only"\nrun = "false"\nos = ["macos"]\n')
+    config.write_text(f'[[check]]\nname = "mac-only"\nrun = {toml_str(CMD_FALSE)}\nos = ["macos"]\n', encoding="utf-8")
     assert cmd_check(repo, goals_only=False, staged=False) == 0
 
 
@@ -470,10 +490,13 @@ def test_read_only_sessions_have_zero_repo_side_effects_for_all_agents(repo, tmp
     monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", storage)
     # Seed an existing handoff entry, saved evidence, and a check that creates a marker file if executed.
     cur = start_session(repo, Identity("codex", "seed-1", "gpt-5.2-codex"))
-    _, ev = run_and_record(repo, cur, "true", cwd=repo)
+    _, ev = run_and_record(repo, cur, CMD_TRUE, cwd=repo)
     append_handoff(repo, f"existing context backed by [{ev['id']}]")
     config = repo / ".shiftnote/config.toml"
-    config.write_text('[[check]]\nname = "mark"\nrun = "touch check_ran.marker"\n\n[goals]\nlock = true\n')
+    config.write_text(
+        f'[[check]]\nname = "mark"\nrun = {toml_str(touch_cmd("check_ran.marker"))}\n\n[goals]\nlock = true\n',
+        encoding="utf-8",
+    )
     commit_all(repo, "seed")
     # Remove any local dir files created during seeding so seen.json absence is also verified.
     seen_file = repo / ".shiftnote/local/seen.json"
@@ -631,30 +654,56 @@ def test_save_lock_timeout_release_retry_creation_failure_and_multiprocess_conte
     assert retried.returncode == 0, retried.stderr
     assert load_status(repo)["revision"] == 2
 
-    # 3. Lock creation failure (read-only .shiftnote + conflicts): CLI fails non-zero, rev 2 stays, fallback saved.
+    # 3. Lock creation failure (unwritable .shiftnote + conflicts): CLI fails non-zero, rev 2 stays, fallback saved.
     state_dir = repo / ".shiftnote"
     conflicts_dir = state_dir / "conflicts"
-    conflicts_dir.chmod(0o555)
-    state_dir.chmod(0o555)
-    try:
-        unwritable = subprocess.run(
-            [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
-            cwd=repo,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-    finally:
-        state_dir.chmod(0o755)
-        conflicts_dir.chmod(0o755)
+    if os.name == "posix":
+        conflicts_dir.chmod(0o555)
+        state_dir.chmod(0o555)
+        try:
+            unwritable = subprocess.run(
+                [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        finally:
+            state_dir.chmod(0o755)
+            conflicts_dir.chmod(0o755)
+    else:
+        # On Windows NTFS, chmod(0o555) does not block directory writes; simulate lock/conflicts creation errors.
+        import shutil
+
+        lock_dir = state_dir / ".save.lock"
+        lock_dir.mkdir()
+        shutil.rmtree(conflicts_dir)
+        conflicts_dir.write_text("blocker", encoding="utf-8")
+        try:
+            unwritable = subprocess.run(
+                [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        finally:
+            lock_dir.rmdir()
+            conflicts_dir.unlink()
+            conflicts_dir.mkdir()
     assert unwritable.returncode != 0
     assert "could not acquire save lock" in unwritable.stderr
     assert load_status(repo)["revision"] == 2
     assert list((repo_state_dir(repo) / "pending").glob("pending-status-*.json"))
 
     # 4. Normal two-process contention: lock serializes writes, revision increments, both sides stay recoverable.
-    slow_cmd = "python3 -c 'import time; time.sleep(0.35)'"
-    (repo / ".shiftnote/config.toml").write_text(f'[[check]]\nname = "slow"\nrun = "{slow_cmd}"\n')
+    (repo / ".shiftnote/config.toml").write_text(
+        f'[[check]]\nname = "slow"\nrun = {toml_str(sleep_cmd(0.35))}\n', encoding="utf-8"
+    )
     contend_env = {**os.environ, "SHIFTNOTE_LOCK_TIMEOUT": "5.0"}
     p1 = subprocess.Popen(
         [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
