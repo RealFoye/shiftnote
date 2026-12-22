@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shiftnote"
-version = "0.3.0"
+version = "0.4.0"
 description = "Handoff notes for projects that move between coding agents like Claude Code, Codex and Antigravity: what was tried, decided and ruled out, with evidence, and which agent and model did it."
 readme = "README.md"
 license = "MIT"

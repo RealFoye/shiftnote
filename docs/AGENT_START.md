@@ -21,24 +21,33 @@ Don't install or change anything yet. Ask the user:
 
 1. **All their projects, or one?** If unsure, recommend "all projects" unless they want the hooks committed for
    a team.
-2. **Which agents do they use?** Claude Code, Codex, Antigravity, or several.
-3. **For all projects: which folders hold their projects?** For example `~/Projects` or `~/Desktop`. The global
-   hooks act only on git projects inside these folders, and leave everything else alone. List the git projects
-   already in them (`find <folder> -maxdepth 3 -name .git`) and point out that each would get a record the first
-   time a session starts there, which the agent then commits with the project. Ask which to skip: typically
-   clones of other people's repositories, work or client repositories, and anything synced elsewhere (an
-   Overleaf project, say).
-4. **For all projects: should new projects get a record automatically?** The default is yes: the first session in
-   a project creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. With no, only projects
-   that already have a record are followed.
-5. **For one project: which project, shared or local hooks, and the test command** (for example `pytest -q`).
+2. **Which agents do they use, and where does each run?** Claude Code, Codex, Antigravity, or several — and
+   whether all of them run natively on this computer, or one runs in an isolated environment (such as Cage, a
+   container, VM, or remote workspace) sharing a git repository with the host.
+   - If the current environment is isolated (or only runs some of the user's agents), configure hooks **only
+     for the agent(s) running here**. Do not touch the other environment or iterate over other accounts.
+3. **For all projects: which folders hold their projects?** For example `~/Projects` or `~/Desktop` (or the
+   shared git repo root in an isolated environment). The global hooks act only on git projects inside these
+   folders, and leave everything else alone. List the git projects already in them
+   (`find <folder> -maxdepth 3 -name .git`) and point out that with automatic creation enabled, each would get
+   a record the first time a session starts there. Ask which to skip: typically clones of other people's
+   repositories, work or client repositories, and anything synced elsewhere (an Overleaf project, say).
+4. **For all projects: should new projects get a record automatically?** The default is yes (`--create`): the
+   first session in a project creates `GOALS.md`, `HANDOFF.md`, `.shiftnote/` and a block in `AGENTS.md`. With
+   no (`--no-create`, recommended in isolated/shared environments), only projects that already have a record
+   are followed.
+5. **For shared/isolated environments: private local storage and optional environment label.** Recommend
+   `--storage private` so raw hook logs, payloads, temporary session states, and fallback snapshot objects stay
+   in this environment's own `~/.local/state/shiftnote/` instead of `.shiftnote/local/` in the shared directory.
+   Ask whether they want an explicit `--env <label>` (optional; never guess a label from the OS).
+6. **For one project: which project, shared or local hooks, and the test command** (for example `pytest -q`).
    Shared hooks are committed; local ones (`--local`) are for this machine only.
-6. **Template language:** English (`en`) or Chinese (`zh`).
-7. **Anything they want to approve themselves:** for example committing, or editing `AGENTS.md`.
+7. **Template language:** English (`en`) or Chinese (`zh`).
+8. **Anything they want to approve themselves:** for example committing, or editing `AGENTS.md`.
 
 Then tell the user exactly what you'll do: the commands from the steps below and the files they create or change.
-For the global install, name the agent settings files it changes (step 3A) and say that a backup of each is kept
-and that other tools' hooks in them stay. Wait for their OK.
+For the global install, name the agent settings files it changes (step 3A), note that you will preview with
+`--dry-run` before writing, and say that a backup of each is kept and other tools' hooks stay. Wait for their OK.
 
 ## 2. Install the command
 
@@ -49,21 +58,23 @@ python3 --version
 git --version
 ```
 
-Install it so that `shiftnote` is on the PATH, with whichever of these the user has:
+Install (or upgrade) it so that `shiftnote` is on the PATH, with whichever of these the user has:
 
 ```sh
-pipx install shiftnote
-uv tool install shiftnote
-python3 -m pip install --user shiftnote
+pipx install shiftnote                  # upgrade: pipx upgrade shiftnote
+uv tool install shiftnote               # upgrade: uv tool upgrade shiftnote
+python3 -m pip install --user -U shiftnote
 ```
 
-Global hooks find shiftnote only on the PATH. For one project, installing into the project's `.venv` also works
-(`.venv/bin/pip install shiftnote`); shared hooks look for `.venv/bin/shiftnote` when it isn't on the PATH.
+Global hooks find shiftnote only on the PATH (verify with `sh -c 'command -v shiftnote'`). For one project,
+installing into the project's `.venv` also works (`.venv/bin/pip install shiftnote`); shared hooks look for
+`.venv/bin/shiftnote` when it isn't on the PATH.
 
-**Success:** `shiftnote --version` prints a version, and for the global install
-`shiftnote install --help` mentions `--global` (it needs 0.3.0 or newer). If `--global` is missing, the release
-on PyPI is older: install from GitHub instead, replacing `shiftnote` with
-`git+https://github.com/RealFoye/shiftnote` in the command you used (with pipx, add `--force`).
+**Success:** `shiftnote --version` prints `0.4.0` or newer, and `shiftnote install --help` mentions `--global`,
+`--storage`, and `--dry-run` (global hooks need `0.3.0+`; `--storage private`, `--dry-run`, `--add-folder`,
+`doctor --agent`, and safe single-agent removal need `0.4.0+`). If `--storage` or `--dry-run` is missing, upgrade
+or install from GitHub instead, replacing `shiftnote` with `git+https://github.com/RealFoye/shiftnote` in the
+command you used (with pipx, add `--force`).
 
 **If it fails:**
 
@@ -86,16 +97,18 @@ Repeat `--folder` to set the watched folders, `--add-folder` to add folders with
 
 If the user runs one agent inside an isolated environment (such as Cage or a container) and other agents on the host over a shared git repository:
 
-1. Install shiftnote inside the isolated environment with that environment's own Python 3.11+ on PATH.
-2. Preview first without writing (uses the active `CLAUDE_CONFIG_DIR` / `CODEX_HOME` if set, never iterates other accounts):
+1. Install shiftnote inside the isolated environment with that environment's own Python 3.11+ on PATH, and confirm `sh -c 'command -v shiftnote'` finds it.
+2. Preview first without writing (uses the active `CLAUDE_CONFIG_DIR` / `CODEX_HOME` if set, never iterates other accounts, and works with any `pipx`/`pip` install):
 
    ```sh
    ROOT="$(git rev-parse --show-toplevel)"
    shiftnote install claude-code --global --folder "$ROOT" --no-create --storage private --dry-run
    ```
 
-3. After the user confirms the preview, drop `--dry-run` (or use `sh scripts/install_agent_global.sh --apply`), then verify only that target with `shiftnote doctor --agent claude-code`.
-4. To undo only that agent later while keeping shared settings and other agents intact: `shiftnote install claude-code --global --remove`.
+   If the user already has a `~/.config/shiftnote/config.toml` and wants to keep existing folders, use `--add-folder "$ROOT"` instead of `--folder "$ROOT"`. (In a cloned shiftnote repository, `sh scripts/install_agent_global.sh` wraps the same preview-by-default flow; pass `--apply` to write.)
+3. After the user confirms the preview, drop `--dry-run` (optionally add `--env <label>` if the user wants an explicit environment tag), then verify only that target with `shiftnote doctor --agent claude-code`.
+4. Remind the user how check trust works in `--storage private` mode: hooks read the shared handoff record immediately, and already-initialized unlocked projects in scope are trusted on this machine during install. If `.shiftnote/config.toml` is new or edited by another environment, hooks skip running checks automatically and instruct the agent to show the check commands in chat and ask whether to run `shiftnote check` to verify and trust them on this machine. Projects with `[goals] lock = true` (or an existing `.shiftnote/approved.json`) still require `shiftnote approve` in an interactive terminal.
+5. To undo only that agent later while keeping shared settings and other agents intact: `shiftnote install claude-code --global --remove`.
 
 It writes:
 
@@ -116,6 +129,10 @@ isn't on the PATH means the hooks will do nothing: go back to step 2.
 
 - **Codex** asks for a review of new hooks. The user runs `/hooks` in Codex once and trusts the shiftnote hooks.
   Codex asks again only if the hooks change.
+- **Projects with `[goals] lock = true` (optional):** if the user enables the goal lock, they run
+  `shiftnote approve` in an interactive terminal after changing `GOALS.md`, checks, or protected files. (For
+  unlocked `--storage private` projects, no terminal step is needed: if `.shiftnote/config.toml` is new or
+  changed by another environment, the agent asks in chat and runs `shiftnote check` once confirmed.)
 - **Every agent** loads hooks when a session starts. Sessions already open, this one included, keep their old
   settings.
 
@@ -180,21 +197,28 @@ Add `--local` to each for local hooks.
 ## 4. Check the setup
 
 ```sh
-shiftnote doctor
+shiftnote doctor                    # all agents
+shiftnote doctor --agent claude-code  # when configuring only one agent / isolated environment
 ```
 
 Run it outside any project to check the global hooks, and inside a project to check that project too.
 
 **Success:** the last line starts with `Result: PASS`, and the exit code is 0. For the global install, the output
-names the agents and folders, and inside a project in those folders it says the global hooks act there.
+names the agents, active config source (`default`, `$CLAUDE_CONFIG_DIR`, or `$CODEX_HOME`), storage mode, and
+folders; inside a project in those folders it says the global hooks act there and that `HANDOFF.md` is readable.
 
 **If the last line is `Result: FAIL`:** follow the `fix:` line under each `[FAIL]` and run `shiftnote doctor`
 again.
 
 Right after a fresh install, some warnings are expected. They don't stop shiftnote from working:
 
-- **`hooks installed but never fired here`:** the hooks run from the next agent session onward.
-- **`this repository has no handoff record yet`:** with the global install, it gets one when a session starts.
+- **`hooks installed but never fired here`** (or **`never fired in this environment`**): the hooks run from the
+  next agent session onward; shared payloads written by another environment are deliberately not counted for this
+  environment.
+- **`this repository has no handoff record yet`:** with the global install (unless `--no-create`), it gets one
+  when a session starts.
+- **`local_storage is private, but legacy directories still exist`:** old `.shiftnote/local/` subdirectories were
+  left intact on purpose; remove them manually once no longer needed.
 - **`... is not committed`:** only matters for shared hooks, until the user commits.
 - **`no checks`:** set a check, as described in step 3B.
 
@@ -203,12 +227,13 @@ Right after a fresh install, some warnings are expected. They don't stop shiftno
 Tell the user:
 
 1. **Where shiftnote is installed:** the output of `command -v shiftnote` and `shiftnote --version`.
-2. **What changed:** for the global install, the agent settings files, their backups and
-   `~/.config/shiftnote/config.toml`, and the folders it covers; for one project, the files from step 3B and
-   whether they're committed.
+2. **What changed:** for the global install, the agent settings files (and config source such as `default` or
+   `$CLAUDE_CONFIG_DIR`), their backups, `~/.config/shiftnote/config.toml`, the folders/exclusions it covers,
+   and `local_storage` (`repo` or `private`); for one project, the files from step 3B and whether they're
+   committed.
 3. **The `shiftnote doctor` result:** PASS or FAIL, and any warnings that are left.
-4. **What only they can do:** trust the hooks in Codex (`/hooks`), start new agent sessions, and commit project
-   files, if any.
+4. **What only they can do:** trust the hooks in Codex (`/hooks`), start new agent sessions, commit project
+   files if any, and run `shiftnote approve` in a terminal if they opt into `[goals] lock = true`.
 5. **The first thing to try:** start a new agent session in a project inside those folders. The first thing it
    receives is the shiftnote brief. In a project without a record, the brief says one was just set up: `GOALS.md`
    is theirs to fill in, and the guessed test command in `.shiftnote/config.toml` is worth a look. Later,
@@ -227,5 +252,6 @@ Tell the user:
 
 ## Not tested
 
-shiftnote is tested on macOS and Linux, with Python 3.11–3.15. It hasn't been tested on Windows. The global hooks
-are tested with recorded hook payloads, not yet in the real agent apps.
+shiftnote is tested on macOS and Linux, with Python 3.11–3.15. It hasn't been tested on Windows. Global hooks,
+isolated-environment setups (`--storage private`), and read-only session propagation are tested with simulated
+hook payloads and cross-environment replay, not yet end-to-end inside every real agent app.

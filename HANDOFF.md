@@ -74,6 +74,7 @@
 - 2026-12-22 加固 `goals.checks_trusted`：只要 `.shiftnote/approved.json` 存在或不可读，即便 `.shiftnote/config.toml` 里 `[goals] lock` 被改回 `false` 或 `config.toml` 未被纳入已签字清单，hook 也拒绝自动执行未经认可的检查命令。agent 决定，理由：防止共享目录的未审批配置修改绕过目标锁在宿主机自动执行命令。
 - 2026-12-22 跨系统检查与并发保护：新增可选检查平台过滤 `os = [...]`（非目标系统标为 `skipped`）、退出码 126/127 与执行层缺失识别为 `unavailable`（区别于 `fail`），在 `status.json` 记录来源环境与单调 `revision`；写入改用原子替换加跨挂载锁，拿不到锁时拒绝覆盖并把待处理记录另存到 `.shiftnote/conflicts/`（不可写时回退至本机私有目录），CLI 返回非零、hook 写 stderr 并容错退出 0；读取共享记录支持有限重试并默认比对 `HANDOFF.md` 与 `status.json` 的 `handoff_sha256` 摘要，仍不一致时给出中性提示（区分未保存编辑或共享缓存延迟）。agent 决定。
 - 2026-12-22 只读会话与共享项目检查信任分离：在 `_act` 入口先判定只读态（`read_only` / `permission_mode=plan` / `SHIFTNOTE_READ_ONLY=1`），只读时用纯只读 `git --no-optional-locks status` 读简报，不跑检查、不写 `seen.json`/`.git` 对象/项目内日志，仅在本机私有状态目录记录回执；同时在 `local_storage = "private"` 共享模式下，未通过 `shiftnote approve` 审批的检查命令一律不自动执行，只允许读取记录。agent 决定（响应独立代码审查返工单）。
+- 2026-12-22 共享项目（`local_storage = "private"`）未锁定时的按机信任方案（替代全量强制 `shiftnote approve`）：对 `[goals] lock = false` 且不存在 `approved.json` 的项目，每台机器在私有状态目录 `~/.local/state/shiftnote/trusted/` 记录已认可的 `.shiftnote/config.toml` 摘要；本机执行 `init`、`install`、`check`、`save` 时自动记住信任，跨端新增或改写 `config.toml` 时 hook 暂停自动执行并在简报里要求 agent 直接在对话中展示检查命令、经用户同意后跑 `shiftnote check` 重新信任；已开锁或已有 `approved.json` 的项目仍严格要求终端 `shiftnote approve`。用户拍板（选方案 1，要求确认直接在对话里由 agent 询问而无需手动开终端），同步准备 0.4.0 发版。
 
 ## 否决的方案
 

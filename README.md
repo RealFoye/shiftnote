@@ -17,14 +17,14 @@ Reminding every agent to "write a handoff note" by hand doesn't last, so shiftno
 
 ## Install it with your agent
 
-Copy this to Claude Code, Codex, Antigravity or another coding agent:
+Copy this to Claude Code, Codex, Antigravity or another coding agent (works for both native single-machine setups and isolated environments such as containers, VMs, remote workspaces, or Cage):
 
 ```text
-Set up shiftnote (https://github.com/RealFoye/shiftnote) on this computer.
+Set up (or upgrade) shiftnote (https://github.com/RealFoye/shiftnote) in this environment.
 First read docs/AGENT_START.md in that repository and follow it step by step.
-Before you install or change anything, ask me what it asks you to ask, and tell me your plan.
-When you're done, run `shiftnote doctor`, tell me whether it says PASS,
-and tell me what changed, where shiftnote is installed, and what to try first.
+Before you install or change anything, ask me what it asks you to ask, preview global changes with --dry-run, and tell me your plan.
+When you're done, run `shiftnote doctor` (or `shiftnote doctor --agent <agent>` for a single agent),
+tell me whether it says PASS, and tell me what changed, where shiftnote is installed, and what to try first.
 ```
 
 The agent's instructions are in [docs/AGENT_START.md](https://github.com/RealFoye/shiftnote/blob/main/docs/AGENT_START.md). To install it yourself, see [Quick start](#quick-start).
@@ -81,7 +81,10 @@ The brief also flags these:
 
 - **CONTRADICTED**: a check passed at the last save but fails now on the same code.
 - **REGRESSED**: a check passed at the last save and fails now after the code changed.
+- **UNAVAILABLE**: a check command or runtime is missing/incompatible in this environment (distinct from a test failure or an OS-`skipped` check).
 - **Unsaved commits**: work committed after the last save.
+- **Handoff digest mismatch**: `HANDOFF.md` differs from the digest recorded in `.shiftnote/status.json` (may be a normal unsaved edit or a shared-mount cache delay).
+- **Concurrent save conflicts**: preserved snapshots under `.shiftnote/conflicts/` when two environments saved concurrently or a save lock timed out.
 - **Cited evidence that doesn't exist.**
 - **Removed entries**: handoff entries the previous session deleted.
 - **Pending proposals**: goal changes waiting for the user.
@@ -95,7 +98,7 @@ Requires Python 3.11+ and git. No other dependencies.
 ### Once for all your projects
 
 ```bash
-pipx install shiftnote          # or: pip install --user shiftnote
+pipx install shiftnote          # or: pip install --user shiftnote (upgrade: pipx upgrade shiftnote)
 shiftnote install --global --folder ~/Projects   # --lang zh for Chinese templates
 ```
 
@@ -105,15 +108,15 @@ This writes hooks into each agent's user settings (`~/.claude/settings.json`, `~
 - Every session gets the brief, its commands are recorded, and its stops are handled. Nothing to install per project.
 - A session opened in a folder above a project, say one holding several projects and your notes, gets that project's brief and is followed into the project it works in.
 
-Projects outside those folders are left alone, and so are those inside a folder you skip with `--exclude DIR`, such as clones of other people's repositories: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. Use `--dry-run` to preview changes without writing, `--add-folder DIR` to add folders without replacing existing ones, `shiftnote install <agent> --global --remove` to remove hooks for a single agent while keeping shared settings, or `shiftnote install --global --remove` to undo all global hooks. Global hooks need shiftnote 0.3.0 or later on PATH.
+Projects outside those folders are left alone, and so are those inside a folder you skip with `--exclude DIR`, such as clones of other people's repositories: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. Use `--dry-run` to preview changes without writing, `--add-folder DIR` to add folders without replacing existing ones, `shiftnote install <agent> --global --remove` to remove hooks for a single agent while keeping shared settings, or `shiftnote install --global --remove` to undo all global hooks. Global hooks need shiftnote 0.3.0 or later on PATH; `--dry-run`, `--add-folder`, `--storage private`, `--env`, `doctor --agent`, and safe single-agent removal need 0.4.0 or later.
 
 ### Isolated environments (optional: containers, VMs, remote workspaces, or Cage)
 
 If you run one agent inside an isolated Linux environment (such as a container, VM, remote workspace, or Cage) and other agents natively on your host over a shared git repository:
 
-- Install shiftnote independently inside each environment (with that environment's own Python 3.11+ on PATH), and configure hooks only for the agent(s) running there.
+- Install shiftnote 0.4.0+ independently inside each environment (with that environment's own Python 3.11+ on PATH), and configure hooks only for the agent(s) running there.
 - Use `--storage private` so raw hook payloads, command logs, temporary session states, and fallback snapshot objects stay in each environment's own state directory (`~/.local/state/shiftnote/`) instead of `.shiftnote/local/` inside the shared directory. Shared handoff records (`HANDOFF.md`, `GOALS.md`, `.shiftnote/status.json`, `sessions/`, and cited `evidence/`) still live in the repo.
-- Preview before writing with `--dry-run`, or use the preview-by-default helper `scripts/install_agent_global.sh` (pass `--apply` to write):
+- Preview before writing with `--dry-run` (in a cloned shiftnote repo, [scripts/install_agent_global.sh](https://github.com/RealFoye/shiftnote/blob/main/scripts/install_agent_global.sh) wraps the same preview-first flow):
 
 ```bash
 # Inside the isolated environment, at the shared git repository root:
@@ -124,7 +127,7 @@ shiftnote install claude-code --global --folder "$ROOT" --no-create --storage pr
 shiftnote doctor --agent claude-code
 ```
 
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected when set, and only that active config file is modified. In `--storage private` mode, hooks still read the shared handoff record freely, but automatic check commands require human approval (`shiftnote approve`) before running unattended. Read-only sessions (`permission_mode = "plan"`, `read_only = true`, or `SHIFTNOTE_READ_ONLY=1`) read the brief without running checks or writing to the repository. Native and isolated Claude Code sessions both appear under the `claude-code` role in `shiftnote review`, and can be filtered with `--env <os-or-label>` (older records without environment metadata show `env: unknown`). If a non-interactive invocation does not trigger hooks, fall back to the manual protocol: `shiftnote brief --agent <tool> --model <model>`, update `HANDOFF.md`, record key commands with `shiftnote run -- <cmd>`, and finish with `shiftnote save`.
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected when set, and only that active config file is modified. In `--storage private` mode, hooks read the shared handoff record immediately and trust unlocked projects initialized or installed on this machine; if `.shiftnote/config.toml` is new or modified by another environment, hooks skip running check commands automatically and instruct the agent to show them to you in chat and run `shiftnote check` once you confirm (projects with `[goals] lock = true` or an existing `.shiftnote/approved.json` continue to require interactive `shiftnote approve`). Read-only sessions (`permission_mode = "plan"`, `read_only = true`, or `SHIFTNOTE_READ_ONLY=1`) read the brief without running checks or writing to the repository. Native and isolated Claude Code sessions both appear under the `claude-code` role in `shiftnote review`, and can be filtered with `--env <os-or-label>` (older records without environment metadata show `env: unknown`). If a non-interactive invocation does not trigger hooks, fall back to the manual protocol: `shiftnote brief --agent <tool> --model <model>`, update `HANDOFF.md`, record key commands with `shiftnote run -- <cmd>`, and finish with `shiftnote save`.
 
 To roll back a single environment's global hooks without touching project records or other agents, run `shiftnote install <agent> --global --remove` (or restore the `.shiftnote-backup` copy next to the agent's settings file).
 
@@ -184,17 +187,19 @@ Other agents (Cursor and so on) follow the protocol block that `init` writes int
 | `shiftnote check` | Run every configured check once, including brief-only checks, and verify the goal lock if on. Non-zero exit on problems, for CI. |
 | `shiftnote approve -m "why"` | Humans only, goal lock: approve goal changes. Refuses to run without an interactive terminal |
 
-Filtering `shiftnote review` by agent or model:
+Filtering `shiftnote review` by agent, model, or runtime environment:
 
 ```bash
 shiftnote review --agent codex                          # exact match on the recorded agent name
 shiftnote review --model gpt-5.2                        # exact match on any model recorded in a session
+shiftnote review --agent claude-code --env linux        # filter by runtime OS or explicit --env label
+shiftnote review --env unknown                          # legacy sessions recorded without runtime metadata
 shiftnote review --agent claude-code --last 5           # latest 5 sessions from claude-code
 shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # combine agent, model and date filters
 shiftnote review --agent cursor --since 2026-12-01      # also works with custom agent names
 ```
 
-`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--model` matches any model recorded in a session by its exact full name (case-sensitive). `--agent`, `--model` and `--since` filter sessions before `--last` is applied. Use a positive integer for `--last` and a calendar date in `YYYY-MM-DD` format for `--since` (inclusive, UTC).
+`--agent` matches the recorded agent name exactly (including built-in names like `claude-code`, `codex`, `antigravity`, and custom names passed to `brief` or `save`). `--model` matches any model recorded in a session by its exact full name (case-sensitive). `--env` matches the recorded OS (`macos`, `linux`, `windows`), an explicit user-chosen `--env` label, or `unknown` for legacy records without runtime metadata (shiftnote never guesses a label such as Cage from Linux). `--agent`, `--model`, `--env` and `--since` filter sessions before `--last` is applied. Use a positive integer for `--last` and a calendar date in `YYYY-MM-DD` format for `--since` (inclusive, UTC).
 
 ## Agent support
 
@@ -207,10 +212,11 @@ Checked against each agent's hook documentation, then run for real with all thre
 | Model name | from SessionStart or the transcript | in every hook | in every hook |
 | Handoff reminder before stopping | yes | yes | yes |
 | Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
+| Read-only sessions (`read_only`, `plan`, or `SHIFTNOTE_READ_ONLY=1`) | zero-write brief, no checks run, no stop block | zero-write brief, no checks run, no stop block | zero-write brief, no checks run, no stop block |
 | Turn cut off by an error, e.g. a usage limit | yes (`StopFailure`) | no hook event; the next brief notices the unfinished turn | yes (`Stop` with an error reason) |
-| Global hooks, once for all projects | `~/.claude/settings.json` | `~/.codex/hooks.json`, trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
+| Global hooks, once for all projects | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR` respected) | `~/.codex/hooks.json` (`$CODEX_HOME` respected), trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
 
-Global hooks, the resume and compaction rules and the cut-off notice were added on 2026-12-18 and are tested with recorded hook payloads. They haven't run in the real apps yet.
+Global hooks (v0.3) and isolated-environment support, private local storage, and read-only zero-write hooks (v0.4) are tested with recorded/simulated hook payloads and cross-environment replay; end-to-end verification in every real agent app is pending.
 
 ## Configuration
 
@@ -252,10 +258,11 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 ## Privacy
 
-- The raw command log stays in `.shiftnote/local/`, which is git-ignored.
+- By default, raw command logs, hook payloads, and temporary session state stay in `.shiftnote/local/`, which is git-ignored.
+- With `--storage private` (`local_storage = "private"`), those raw machine-local files move out of the repository into each environment's own `~/.local/state/shiftnote/repos/` directory so a shared mounted directory never exposes raw logs or payloads across environments (only the non-sensitive `seen.json` baseline remains in `.shiftnote/local/` for attribution).
 - Only evidence that `HANDOFF.md` cites, or that you record with `shiftnote run`, goes into the repo.
 - Common credential formats are redacted from commands and output before they are written.
-- Global hooks also keep, on this machine only, which projects a session opened above them worked in (`~/.local/state/shiftnote/`).
+- Per-environment hook receipts (`~/.local/state/shiftnote/receipts/`) and global session indexes (`~/.local/state/shiftnote/sessions/`) stay on this machine only and store no prompts, full payloads, account names, or credentials. `shiftnote doctor` displays env-var config paths as `$CLAUDE_CONFIG_DIR/settings.json` / `$CODEX_HOME/hooks.json` rather than printing expanded account directory names.
 - Still, review `.shiftnote/evidence/` before pushing a public repository.
 
 ## What it is not
@@ -267,7 +274,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 ## Status
 
-Alpha (v0.3).
+Alpha (v0.4).
 
 **Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
 

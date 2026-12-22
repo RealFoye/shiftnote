@@ -17,13 +17,13 @@
 
 ## 交给你的 agent 安装
 
-打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它：
+打开 Claude Code、Codex、Antigravity 或其他 coding agent，把下面这段复制给它（单机原生和隔离环境如容器、虚拟机、远程工作区、Cage 都适用）：
 
 ```text
-在这台电脑上装好 shiftnote（https://github.com/RealFoye/shiftnote）。
+在这个环境里装好（或升级）shiftnote（https://github.com/RealFoye/shiftnote）。
 先读那个仓库里的 docs/AGENT_START.md，按里面的步骤一步步做。
-安装或修改任何东西之前，先按说明问我该问的问题，并告诉我你的方案。
-装完运行 `shiftnote doctor`，告诉我结果是不是 PASS，
+安装或修改任何东西之前，先按说明问我该问的问题，用 --dry-run 预览全局改动，并告诉我你的方案。
+装完运行 `shiftnote doctor`（单助手环境运行 `shiftnote doctor --agent <agent>`），告诉我结果是不是 PASS，
 再告诉我改了哪些文件、shiftnote 装在哪、第一件可以试的事是什么。
 ```
 
@@ -70,7 +70,10 @@ hook 自动完成的事：
 
 - **CONTRADICTED**：上次存档时检查通过，现在同样的代码却失败了。
 - **REGRESSED**：上次存档时通过，代码改过之后失败了。
+- **UNAVAILABLE**：当前环境缺少检查命令或二进制不兼容（区别于测试失败和按 `os` 跳过的 `skipped`）。
 - **没存档的提交**：上次存档之后又有提交。
+- **交接正文与上次存档摘要不一致**：`HANDOFF.md` 与 `.shiftnote/status.json` 记录的摘要不同（可能是正常未保存编辑，也可能是共享目录缓存延迟）。
+- **并发保存冲突**：两端同时保存或锁超时后保留在 `.shiftnote/conflicts/` 下的记录。
 - **引用了不存在的证据**。
 - **被删掉的条目**：上一个会话删掉了交接条目。
 - **待确认的目标修改提议**。
@@ -84,7 +87,7 @@ hook 自动完成的事：
 ### 一次装好，所有项目都生效
 
 ```bash
-pipx install shiftnote          # 或者：pip install --user shiftnote
+pipx install shiftnote          # 或者：pip install --user shiftnote（升级：pipx upgrade shiftnote）
 shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文模板
 ```
 
@@ -94,15 +97,15 @@ shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文�
 - 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
 - 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
 
-这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。可以先加 `--dry-run` 预览而不写入，用 `--add-folder 目录` 追加目录而不覆盖原范围；撤销单个助手：`shiftnote install <agent> --global --remove`（保留共用配置与其他助手），撤销全部：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
+这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。可以先加 `--dry-run` 预览而不写入，用 `--add-folder 目录` 追加目录而不覆盖原范围；撤销单个助手：`shiftnote install <agent> --global --remove`（保留共用配置与其他助手），撤销全部：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0+；`--dry-run`、`--add-folder`、`--storage private`、`--env`、`doctor --agent` 和单端安全卸载需要 0.4.0+。
 
 ### 在隔离环境中使用（可选：容器、虚拟机、远程工作区或 Cage）
 
 如果你在隔离的 Linux 环境（例如容器、虚拟机、远程工作区或 Cage）里运行某个助手，同时在宿主机原生运行其他助手，并通过共享 Git 项目目录交接：
 
-- 在每个环境里各自用本环境的 Python 3.11+ 安装同一版本的 shiftnote，并确保非交互 shell 的 `PATH` 能找到 `shiftnote`；只给当前环境实际运行的助手安装全局 hook。
+- 在每个环境里各自用本环境的 Python 3.11+ 安装 0.4.0+ 版本的 shiftnote，并确保非交互 shell 的 `PATH` 能找到 `shiftnote`；只给当前环境实际运行的助手安装全局 hook。
 - 加上 `--storage private`，让原始 hook 事件、命令日志、临时会话状态和回退快照对象保存在各端私有的状态目录（`~/.local/state/shiftnote/`），避免在共享挂载目录的 `.shiftnote/local/` 中互相暴露原始日志；共享的 `HANDOFF.md`、`GOALS.md`、`.shiftnote/status.json`、`sessions/` 和已引用的 `evidence/` 仍保持同一份记录。
-- 先用 `--dry-run` 预览（或运行默认只预览的辅助脚本 `scripts/install_agent_global.sh`，确认后加 `--apply` 写入）：
+- 先用 `--dry-run` 预览（如果本地克隆了 shiftnote 仓库，也可用默认只预览的辅助脚本 [scripts/install_agent_global.sh](scripts/install_agent_global.sh)，加 `--apply` 写入）：
 
 ```bash
 # 在隔离环境的共享 Git 项目根目录执行：
@@ -113,7 +116,7 @@ shiftnote install claude-code --global --folder "$ROOT" --no-create --storage pr
 shiftnote doctor --agent claude-code
 ```
 
-若设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME`，安装和诊断只操作当前生效的配置文件，不会遍历其他账号，并保留已有第三方 hook 与 `.shiftnote-backup` 备份。开启 `--storage private` 时，hook 可以直接读取共享交接记录，但自动检查命令需先经人工在终端运行 `shiftnote approve` 认可后才自动执行；只读会话（`permission_mode = "plan"`、`read_only = true` 或 `SHIFTNOTE_READ_ONLY=1`）只读简报，不跑检查、不写入仓库文件。原生与隔离环境的 Claude Code 记录仍统一归在 `claude-code` 角色下，可用 `shiftnote review --env <系统或标签>` 区分（旧记录显示 `env: unknown`）。如果某种非交互调用不触发 hook，按手动流程执行：`shiftnote brief --agent <工具> --model <模型>`、更新 `HANDOFF.md`、用 `shiftnote run -- <命令>` 记证据、结束前运行 `shiftnote save`。
+若设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME`，安装和诊断只操作当前生效的配置文件，不会遍历其他账号，并保留已有第三方 hook 与 `.shiftnote-backup` 备份。开启 `--storage private` 时，hook 可以直接读取共享交接记录，在本机初始化或全局安装时已存在的未锁定项目也会自动记住信任；如果 `.shiftnote/config.toml` 是新出现的或被另一端修改过，hook 会暂停自动执行检查命令，并提示 agent 在对话里把检查命令展示给你确认，经你同意后由 agent 运行 `shiftnote check` 重新验证并记住信任（开启 `[goals] lock = true` 或已有 `.shiftnote/approved.json` 的项目仍需在终端运行 `shiftnote approve`）。只读会话（`permission_mode = "plan"`、`read_only = true` 或 `SHIFTNOTE_READ_ONLY=1`）只读简报，不跑检查、不写入仓库文件。原生与隔离环境的 Claude Code 记录仍统一归在 `claude-code` 角色下，可用 `shiftnote review --env <系统或标签>` 区分（旧记录显示 `env: unknown`）。如果某种非交互调用不触发 hook，按手动流程执行：`shiftnote brief --agent <工具> --model <模型>`、更新 `HANDOFF.md`、用 `shiftnote run -- <命令>` 记证据、结束前运行 `shiftnote save`。
 
 回退时运行 `shiftnote install <agent> --global --remove`（或用同目录的 `.shiftnote-backup` 恢复原配置文件），只撤本次新增的 hook，保留项目记录和其他助手的配置。
 
@@ -173,17 +176,19 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
 | `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
-按 agent 或模型筛选 `shiftnote review`：
+按 agent、模型或运行环境筛选 `shiftnote review`：
 
 ```bash
 shiftnote review --agent codex                          # 精确匹配记录中的 agent 名称
 shiftnote review --model gpt-5.2                        # 精确匹配会话里记录的完整模型名
+shiftnote review --agent claude-code --env linux        # 按运行系统或显式 --env 标签筛选
+shiftnote review --env unknown                          # 只看旧版未记录运行环境的会话
 shiftnote review --agent claude-code --last 5           # 只看 claude-code 最近 5 次会话
 shiftnote review --agent codex --model gpt-5.2 --since 2026-12-01  # 组合筛选 agent、模型和日期
 shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定义 agent 名称
 ```
 
-`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--model` 按完整模型名精确匹配（区分大小写），命中会话里记录的任一模型即保留该会话。`--agent`、`--model` 和 `--since` 都会在 `--last` 之前生效。`--last` 需要正整数；`--since` 需要有效日期，格式是 `YYYY-MM-DD`（按 UTC 计算，含当天）。
+`--agent` 精确匹配记录中的 agent 名称（包括内置的 `claude-code`、`codex`、`antigravity`，以及通过 `brief`/`save` 手动登记的名称）。`--model` 按完整模型名精确匹配（区分大小写），命中会话里记录的任一模型即保留该会话。`--env` 匹配记录中的系统名（`macos`、`linux`、`windows`）、用户显式配置的 `--env` 标签，或 `unknown`（旧记录，绝不凭 Linux 自动猜测为 Cage）。`--agent`、`--model`、`--env` 和 `--since` 都会在 `--last` 之前生效。`--last` 需要正整数；`--since` 需要有效日期，格式是 `YYYY-MM-DD`（按 UTC 计算，含当天）。
 
 ## 各家 agent 的支持情况
 
@@ -196,10 +201,11 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 | 模型名 | 来自 SessionStart 或会话记录 | 每个 hook 都带 | 每个 hook 都带 |
 | 收工提醒 | 有 | 有 | 有 |
 | 禁止编辑 `.shiftnote/`（锁定时也包括目标文件） | 有 | 有（`apply_patch`） | 暂无 |
+| 只读会话（`read_only`、`plan` 或 `SHIFTNOTE_READ_ONLY=1`） | 零写入简报、不跑检查、不拦截收工 | 零写入简报、不跑检查、不拦截收工 | 零写入简报、不跑检查、不拦截收工 |
 | 一轮因报错（比如额度用完）中断 | 有（`StopFailure`） | 没有对应的 hook 事件；下一个简报会发现那一轮没结束 | 有（带错误原因的 `Stop`） |
-| 全局 hook，装一次全部生效 | `~/.claude/settings.json` | `~/.codex/hooks.json`，在 `/hooks` 里确认一次 | `~/.gemini/config/hooks.json` |
+| 全局 hook，装一次全部生效 | `~/.claude/settings.json`（识别 `$CLAUDE_CONFIG_DIR`） | `~/.codex/hooks.json`（识别 `$CODEX_HOME`），在 `/hooks` 里确认一次 | `~/.gemini/config/hooks.json` |
 
-全局 hook、恢复和压缩时的规则、中途被打断的提示是 2026-12-18 加的，用录下来的真实 hook 输入测过，还没在三家的真实应用里跑过。
+全局 hook（v0.3）以及隔离环境、本机私有存储与只读零写入（v0.4）已用录制的/模拟的 hook 输入和跨环境接力测通，尚未在各家真实应用里做端到端验收。
 
 ## 配置
 
@@ -243,10 +249,11 @@ lang = "zh"                    # 新记录用的模板："en" 或 "zh"
 
 ## 隐私
 
-- 原始命令日志只存在 `.shiftnote/local/`，这个目录不进 git。
+- 默认情况下，原始命令日志、hook 原始数据和临时会话状态存在 `.shiftnote/local/`，这个目录不进 git。
+- 开启 `--storage private`（`local_storage = "private"`）后，这些本机原始文件会移到各端自己的 `~/.local/state/shiftnote/repos/`，避免在共享挂载目录里互相暴露原始日志（仓库内仅保留不含敏感信息的 `seen.json` 用于跨端归属协调）。
 - 只有被 `HANDOFF.md` 引用的证据，或者用 `shiftnote run` 主动记录的证据，才会进仓库。
 - 写入前会把常见的密钥格式打码。
-- 全局 hook 还会在本机（`~/.local/state/shiftnote/`）记下：在项目上层打开的会话进过哪些项目。
+- 每端 hook 回执（`~/.local/state/shiftnote/receipts/`）和全局会话索引（`~/.local/state/shiftnote/sessions/`）只留在本机，不存提示词、完整事件、账号名或凭据；`shiftnote doctor` 输出环境变量配置路径时脱敏为 `$CLAUDE_CONFIG_DIR/settings.json` / `$CODEX_HOME/hooks.json`。
 - 即便如此，推送公开仓库前，仍建议看一遍 `.shiftnote/evidence/`。
 
 ## 不是什么
@@ -258,7 +265,7 @@ lang = "zh"                    # 新记录用的模板："en" 或 "zh"
 
 ## 状态
 
-Alpha（v0.3）。
+Alpha（v0.4）。
 
 **真实 agent**：在真实的 Claude Code、Codex、Antigravity 会话里跑了两轮，一共发现并修复了 8 个问题，第二轮也确认了第一轮的修复有效。搭下面这个实验时又发现一个：Codex 沙箱里 `.git` 是只读的，shiftnote 在里面会失败。这个也已修复。
 

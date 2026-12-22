@@ -2,27 +2,57 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.4.0 (2026-12-22)
+
+Compatible with native and isolated environments (containers, VMs, remote workspaces, and Cage), safer global install/uninstall, and stronger cross-environment handoff guarantees.
+
+### Safe per-environment install and uninstall
+
+- Fixed single-agent global uninstall (`shiftnote install <agent> --global --remove`) deleting shared
+  `~/.config/shiftnote/config.toml`; removing one agent now preserves shared settings, other agents' hooks,
+  third-party hooks, backups, and project records. Full removal (`shiftnote install --global --remove`) still
+  removes the shared config.
+- Added `--dry-run` (zero-write preview of OS, Python, target agent(s), active config source, non-interactive
+  `PATH` resolution, and folder scope diff), `--add-folder` (append without replacing existing folders),
+  `--storage repo|private`, and optional `--env LABEL` to `shiftnote install --global`, plus a
+  preview-by-default setup helper (`scripts/install_agent_global.sh`).
+
+### Per-environment diagnostics and optional runtime metadata
+
+- Added `shiftnote doctor --agent <agent>` with separate reporting for config source (`$CLAUDE_CONFIG_DIR` /
+  `$CODEX_HOME` masked without leaking account directory names), folder scope vs `exclude`, git root
+  read/write access, handoff readability, per-environment hook receipts (`~/.local/state/shiftnote/receipts/`),
+  and migration hints for legacy `.shiftnote/local/` files when using `local_storage = "private"`.
+- Added optional runtime metadata (`os` and explicit `env_label`, never auto-guessed from Linux; legacy
+  records show `unknown`) to sessions, check results, and evidence, plus `shiftnote review --env <env>`.
+
+### Private local storage, read-only safety, cross-OS checks, and lock protection
+
+- Added optional per-machine private storage (`local_storage = "private"` / `SHIFTNOTE_LOCAL_STORAGE=private`)
+  so raw hook payloads, command logs, temporary session states, dedup claims, and fallback snapshot objects
+  stay under `~/.local/state/shiftnote/repos/` while keeping cross-environment attribution and saved evidence
+  intact. Legacy `.shiftnote/local/` directories are never deleted automatically.
+- Made read-only hook sessions (`permission_mode = "plan"`, `read_only = true`, or `SHIFTNOTE_READ_ONLY=1`)
+  strictly zero-write on both initialized and uninitialized repositories: no checks run, no `seen.json`,
+  project logs, or git objects are written, and `Stop` never forces edits.
+- Hardened `checks_trusted`: locked projects (`[goals] lock = true` or any existing `.shiftnote/approved.json`)
+  always enforce human approval (`shiftnote approve`) even if `[goals] lock` is flipped off; unlocked
+  projects in `local_storage = "private"` mode track trusted `.shiftnote/config.toml` digests per machine
+  (recorded automatically on `init`, `install`, `check`, and `save`), pausing unattended hook checks when a
+  config is new or modified by another environment so the agent asks the user in chat before running
+  `shiftnote check`.
+- Added optional per-check `os = ["macos"|"linux"|"windows"]` filtering (`skipped`), distinct `unavailable`
+  detection for missing/incompatible binaries (exit 126/127), atomic writes with strict cross-process lock
+  checking (`LockError` + pending record preservation instead of overwriting on timeout), concurrent save
+  conflict preservation under `.shiftnote/conflicts/`, and bounded stale-cache retries with default
+  `HANDOFF.md` vs `status.json` digest verification.
+- Refreshed dedup claim timestamps on hook completion so slow `SessionStart`/`Stop` checks do not trigger
+  duplicate runs across project and global hooks.
+
+### CI
 
 - Pushes run CI on Ubuntu only. Even two macOS jobs were cancelled for lack of a runner, failing the run; macOS
   CI is now the `test-macos` workflow, started by hand.
-- Fixed single-agent global uninstall (`shiftnote install <agent> --global --remove`) deleting shared
-  `~/.config/shiftnote/config.toml`; removing one agent now preserves shared settings and other agents' hooks.
-- Added `--dry-run`, `--add-folder`, `--storage repo|private`, and `--env` to `shiftnote install --global`,
-  plus a preview-by-default setup helper (`scripts/install_agent_global.sh`).
-- Added `shiftnote doctor --agent <agent>` with separate reporting for config source, scope vs exclusion,
-  read/write access, handoff readability, per-environment hook receipts, and migration hints for legacy
-  `.shiftnote/local/` files when using `local_storage = "private"`.
-- Added optional per-machine private storage (`local_storage = "private"` / `SHIFTNOTE_LOCAL_STORAGE=private`)
-  so raw hook payloads, command logs, temporary session states, dedup claims, and fallback snapshot objects
-  stay outside shared mounted repositories while preserving cross-environment attribution and saved evidence.
-- Added optional runtime metadata (`os` and explicit `env_label`, never auto-guessed; legacy records show
-  `unknown`), `shiftnote review --env`, optional per-check `os` filtering, distinct `unavailable` vs `skipped`
-  vs `fail` check results, bounded stale-cache retries (including default `HANDOFF.md` vs `status.json` digest
-  verification), atomic writes with strict lock acquisition (`LockError` + pending record preservation instead
-  of overwriting on timeout) and concurrent save conflict preservation under `.shiftnote/conflicts/`, zero-write
-  read-only hook sessions (no checks run, no `seen.json` or `.git` writes), and hardened `checks_trusted`
-  protection requiring human approval before unattended hook checks run in shared/private-storage repositories.
 
 ## 0.3.0 (2026-12-18)
 
