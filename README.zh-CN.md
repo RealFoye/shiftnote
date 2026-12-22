@@ -97,7 +97,7 @@ shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文�
 - 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
 - 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
 
-这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。可以先加 `--dry-run` 预览而不写入，用 `--add-folder 目录` 追加目录而不覆盖原范围；撤销单个助手：`shiftnote install <agent> --global --remove`（保留共用配置与其他助手），撤销全部：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0+；`--dry-run`、`--add-folder`、`--storage private`、`--env`、`doctor --agent` 和单端安全卸载需要 0.4.0+。
+这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。可以先加 `--dry-run` 预览而不写入，用 `--add-folder 目录` 追加目录而不覆盖原范围；撤销单个助手：`shiftnote install <agent> --global --remove`（保留共用配置与其他助手），撤销全部：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0+；`--dry-run`、`--add-folder`、`--storage private`、`--env`、`doctor --agent` 和单端安全卸载需要 0.4.0+；原生 Windows hook 支持需要 0.5.0+。
 
 ### 在隔离环境中使用（可选：容器、虚拟机、远程工作区或 Cage）
 
@@ -205,7 +205,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 | 一轮因报错（比如额度用完）中断 | 有（`StopFailure`） | 没有对应的 hook 事件；下一个简报会发现那一轮没结束 | 有（带错误原因的 `Stop`） |
 | 全局 hook，装一次全部生效 | `~/.claude/settings.json`（识别 `$CLAUDE_CONFIG_DIR`） | `~/.codex/hooks.json`（识别 `$CODEX_HOME`），在 `/hooks` 里确认一次 | `~/.gemini/config/hooks.json` |
 
-全局 hook（v0.3）以及隔离环境、本机私有存储与只读零写入（v0.4）已用录制的/模拟的 hook 输入和跨环境接力测通，尚未在各家真实应用里做端到端验收。
+全局 hook（v0.3）、隔离环境与本机私有存储和只读零写入（v0.4），以及原生 Windows 支持（v0.5）均已通过自动化测试与跨环境模拟验证（含 `windows-latest` CI），但尚未在各家真实客户端——尤其是真实 Windows 客户端——里做端到端验收。Windows 用户把仓库发给 agent 安装时，[docs/AGENT_START.md](docs/AGENT_START.md) 会引导 agent 自行核对本机各客户端的实际配置路径与执行 shell。
 
 ## 配置
 
@@ -265,7 +265,7 @@ lang = "zh"                    # 新记录用的模板："en" 或 "zh"
 
 ## 状态
 
-Alpha（v0.4）。
+Alpha（v0.5）。
 
 **真实 agent**：在真实的 Claude Code、Codex、Antigravity 会话里跑了两轮，一共发现并修复了 8 个问题，第二轮也确认了第一轮的修复有效。搭下面这个实验时又发现一个：Codex 沙箱里 `.git` 是只读的，shiftnote 在里面会失败。这个也已修复。
 
@@ -292,7 +292,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 - **更新日志**：每个版本改了什么，写在 [CHANGELOG.md](CHANGELOG.md)。
 - **自动测试**：每次推送和 pull request，GitHub Actions 都会跑测试和 lint（`.github/workflows/test.yml`）。
 
-0.3.0 通过的平台：CI 在 Ubuntu 上 Python 3.11、3.12、3.13、3.14、3.15 全部通过，在 macOS 上 Python 3.11、3.14、3.15 通过；干净安装检查在 macOS、Python 3.12、3.13、3.14 上通过。每次推送只在 Ubuntu 上跑 CI：GitHub 的 macOS 机器经常排不上，排不上的任务会被取消，整次运行就算失败。macOS 的 CI 改成手动启动（`test-macos` 流程），每次发布前也会在 macOS 上跑干净安装检查。Windows 还没测过。
+0.5.0 通过的平台：CI 在 Ubuntu（`ubuntu-latest`）和 Windows（`windows-latest`）上 Python 3.11、3.12、3.13、3.14、3.15 全部通过，发布前在本机 macOS 上通过干净安装检查。每次推送在 Ubuntu 和 Windows 上跑 CI：GitHub 的 macOS 机器经常排不上，排不上的任务会被取消导致整次失败，因此 macOS CI 保持手动启动（`test-macos` 流程）。**Windows 说明**：Windows CI 已全部通过，但真实 Windows 桌面/CLI 客户端里的端到端 hook 行为仍待验收。
 
 ## 许可证
 

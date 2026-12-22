@@ -75,6 +75,7 @@
 - 2026-12-22 跨系统检查与并发保护：新增可选检查平台过滤 `os = [...]`（非目标系统标为 `skipped`）、退出码 126/127 与执行层缺失识别为 `unavailable`（区别于 `fail`），在 `status.json` 记录来源环境与单调 `revision`；写入改用原子替换加跨挂载锁，拿不到锁时拒绝覆盖并把待处理记录另存到 `.shiftnote/conflicts/`（不可写时回退至本机私有目录），CLI 返回非零、hook 写 stderr 并容错退出 0；读取共享记录支持有限重试并默认比对 `HANDOFF.md` 与 `status.json` 的 `handoff_sha256` 摘要，仍不一致时给出中性提示（区分未保存编辑或共享缓存延迟）。agent 决定。
 - 2026-12-22 只读会话与共享项目检查信任分离：在 `_act` 入口先判定只读态（`read_only` / `permission_mode=plan` / `SHIFTNOTE_READ_ONLY=1`），只读时用纯只读 `git --no-optional-locks status` 读简报，不跑检查、不写 `seen.json`/`.git` 对象/项目内日志，仅在本机私有状态目录记录回执；同时在 `local_storage = "private"` 共享模式下，未通过 `shiftnote approve` 审批的检查命令一律不自动执行，只允许读取记录。agent 决定（响应独立代码审查返工单）。
 - 2026-12-22 共享项目（`local_storage = "private"`）未锁定时的按机信任方案（替代全量强制 `shiftnote approve`）：对 `[goals] lock = false` 且不存在 `approved.json` 的项目，每台机器在私有状态目录 `~/.local/state/shiftnote/trusted/` 记录已认可的 `.shiftnote/config.toml` 摘要；本机执行 `init`、`install`、`check`、`save` 时自动记住信任，跨端新增或改写 `config.toml` 时 hook 暂停自动执行并在简报里要求 agent 直接在对话中展示检查命令、经用户同意后跑 `shiftnote check` 重新信任；已开锁或已有 `approved.json` 的项目仍严格要求终端 `shiftnote approve`。用户拍板（选方案 1，要求确认直接在对话里由 agent 询问而无需手动开终端），同步准备 0.4.0 发版。
+- 2026-12-22 原生 Windows 兼容与 0.5.0 发版：新增 `shiftnote hook --global` 参数，Windows 端生成直接调用 `shiftnote` 的原生 hook 命令（不依赖 POSIX `sh -c` / `env`，同时保持 macOS/Linux 旧 hook 写法不变以避免触发 Codex 重新确认），补齐 UTF-8 标准流、`.venv\Scripts` 与 TOML 反斜杠转义、Codex `command_execution` 工具名及跨平台测试，接通 `windows-latest` CI（Python 3.11–3.15 全绿）；同时在 `docs/AGENT_START.md` 增加 Windows 本机核查指引（引导用户电脑上的 agent 自行确认各桌面客户端实际配置路径与执行 shell），并在文档中如实标明“Windows CI 已通过，真实 Windows 客户端待验收”。用户拍板（要求做好兼容发 0.5.0，并把桌面客户端不确定的配置路径核查放进 agent 安装指引）。
 
 ## 否决的方案
 
@@ -118,6 +119,7 @@
 - 2026-12-22 跨端 `StopFailure` 通知在两种边界下会漏报：一是对端已有同一秒内的旧本机会话态时仅按秒级 `last_seen_at` 比较会判平；二是会话在产生提交或改 `HANDOFF.md` 前就被打断时 `write_record` 会跳过写出。已改成补充毫秒级 `started_at` 比较并把 `interrupted` 视为活跃记录（回归测试见 `tests/test_attribution.py`）。
 - 2026-12-22 当 `SessionStart` 检查耗时超过 30 秒去重窗口（`CLAIM_SECONDS`）时，串行触发的项目 hook 与全局 hook 会重复执行。已改成 `_act` 完成时刷新去重标记 mtime（回归测试见 `tests/test_hooks.py`）。
 - 2026-12-22 独立审查查出三处漏洞并已复现修复：(1) 只读 `session-start` 仍调用了 `start_session`/`observe`/`capture`/`build_brief(run=True)` 导致写 `seen.json` 并运行未审批检查；(2) `save()` 和 `write_record()` 使用 `file_lock` 时未检查是否拿到锁，超时后仍覆盖写入；(3) `read_fresh_state()` 默认未比对 `status.json` 的 `handoff_sha256` 与同一次读取的 `HANDOFF.md`。三处均已修复并补齐三端只读、双进程锁竞争、共享项目未审批隔离与四类摘要比对回归测试。
+- 2026-12-22 `windows-latest` CI 首次运行抓出三处真实 Windows 问题并已修复（提交 `5815ed9`）：(1) Windows 下 `proc.kill()` 只杀外壳 `cmd.exe`、子进程仍占着 stdout 管道导致超时检查未立即退出，已改为 `taskkill /F /T /PID` 强杀整棵进程树；(2) Windows 的 `NUL`（`DEVNULL`）会被 `isatty()` 误报为 True，可能绕过 `shiftnote approve` 的交互终端校验，已改用 `GetConsoleMode` 校验真实控制台；(3) `read_fresh_state()` 解码原始字节保留了 Windows 的 `\r\n`，与 `Path.read_text()` 的 `\n` 不一致，已规范化返回文本换行并保持原始字节摘要一致。修复后 Ubuntu 与 Windows（Python 3.11–3.15，10 项矩阵）全绿（CI run `51065178370`）。
 
 ## 发现与产物
 

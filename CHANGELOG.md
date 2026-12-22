@@ -2,6 +2,42 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.5.0 (2026-12-22)
+
+Native Windows compatibility (tested in `windows-latest` CI across Python 3.11–3.15; real Windows agent client verification pending) and Windows setup guidance for coding agents.
+
+### Native Windows hooks and CLI compatibility
+
+- Added `shiftnote hook --global <agent> <event>` (equivalent to `SHIFTNOTE_HOOK_SCOPE=global`), allowing
+  Windows global hooks to invoke `shiftnote` directly without POSIX `sh -c` or `env` across `cmd.exe`,
+  PowerShell, and Git Bash. Existing POSIX hook strings remain unchanged so macOS/Linux Codex users are not
+  re-prompted to trust hooks.
+- Updated `install`, `doctor`, and `uninstall` to generate and recognize Windows hook commands, detect
+  `.venv\Scripts\shiftnote.exe` (and `.venv\Scripts\python.exe` / `python` in `scaffold.py` with proper TOML
+  backslash escaping), and support Codex's Windows `command_execution` tool name.
+- Forced UTF-8 stdio reconfiguration so non-ASCII handoffs and repository paths do not crash on Windows
+  legacy codepages.
+- Added Windows missing-command detection (exit code `9009` and `cmd`/PowerShell error text), Windows
+  read-only command filtering (`dir`, `where`, `Get-ChildItem`, `.exe` paths), and `cd /d` directory parsing.
+
+### Windows bug fixes caught by CI
+
+- Timeout termination on Windows now kills the full process tree (`taskkill /F /T /PID`) so child processes
+  cannot hold check output pipes open past the timeout.
+- Interactive terminal detection (`shiftnote approve` and `shiftnote hook`) now verifies a real Windows
+  console via `GetConsoleMode`, preventing `NUL`/`DEVNULL` (`isatty() == True` on Windows) from bypassing the
+  human-terminal guard.
+- `read_fresh_state()` now normalizes CRLF to LF in returned `HANDOFF.md` text to match `Path.read_text()`
+  while keeping raw-byte SHA-256 digest comparison consistent.
+
+### CI and agent setup guide
+
+- Added `windows-latest` (Python 3.11–3.15) to `.github/workflows/test.yml` alongside `ubuntu-latest` and
+  made the full test suite cross-platform.
+- Added a Windows section to `docs/AGENT_START.md` recommending WSL when available and guiding native
+  Windows agents to verify each installed client's actual config path (`%USERPROFILE%` vs `%APPDATA%` /
+  `%LOCALAPPDATA%` / env vars) and shell on the user's machine.
+
 ## 0.4.0 (2026-12-22)
 
 Compatible with native and isolated environments (containers, VMs, remote workspaces, and Cage), safer global install/uninstall, and stronger cross-environment handoff guarantees.

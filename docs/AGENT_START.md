@@ -29,7 +29,7 @@ Don't install or change anything yet. Ask the user:
 3. **For all projects: which folders hold their projects?** For example `~/Projects` or `~/Desktop` (or the
    shared git repo root in an isolated environment). The global hooks act only on git projects inside these
    folders, and leave everything else alone. List the git projects already in them
-   (`find <folder> -maxdepth 3 -name .git`) and point out that with automatic creation enabled, each would get
+   (`find <folder> -maxdepth 3 -name .git` on macOS/Linux, or `Get-ChildItem <folder> -Directory -Depth 2 -Hidden -Filter .git` in Windows PowerShell) and point out that with automatic creation enabled, each would get
    a record the first time a session starts there. Ask which to skip: typically clones of other people's
    repositories, work or client repositories, and anything synced elsewhere (an Overleaf project, say).
 4. **For all projects: should new projects get a record automatically?** The default is yes (`--create`): the
@@ -54,7 +54,7 @@ For the global install, name the agent settings files it changes (step 3A), note
 shiftnote needs Python 3.11 or newer and git. It has no other dependencies.
 
 ```sh
-python3 --version
+python3 --version          # on Windows: python --version  (or: py -3 --version)
 git --version
 ```
 
@@ -63,18 +63,18 @@ Install (or upgrade) it so that `shiftnote` is on the PATH, with whichever of th
 ```sh
 pipx install shiftnote                  # upgrade: pipx upgrade shiftnote
 uv tool install shiftnote               # upgrade: uv tool upgrade shiftnote
-python3 -m pip install --user -U shiftnote
+python3 -m pip install --user -U shiftnote  # on Windows: python -m pip install --user -U shiftnote
 ```
 
-Global hooks find shiftnote only on the PATH (verify with `sh -c 'command -v shiftnote'`). For one project,
-installing into the project's `.venv` also works (`.venv/bin/pip install shiftnote`); shared hooks look for
-`.venv/bin/shiftnote` when it isn't on the PATH.
+Global hooks find shiftnote only on the PATH (verify with `sh -c 'command -v shiftnote'` on macOS/Linux, or `where.exe shiftnote` / `Get-Command shiftnote` on Windows). For one project,
+installing into the project's `.venv` also works (`.venv/bin/pip install shiftnote` on macOS/Linux, `.venv\Scripts\pip install shiftnote` on Windows); POSIX shared hooks look for
+`.venv/bin/shiftnote` when it isn't on the PATH, and on Windows `.venv\Scripts\shiftnote.exe` is detected by `doctor` while hooks invoke `shiftnote` from PATH (or `--local`).
 
-**Success:** `shiftnote --version` prints `0.4.0` or newer, and `shiftnote install --help` mentions `--global`,
+**Success:** `shiftnote --version` prints `0.5.0` or newer, and `shiftnote install --help` mentions `--global`,
 `--storage`, and `--dry-run` (global hooks need `0.3.0+`; `--storage private`, `--dry-run`, `--add-folder`,
-`doctor --agent`, and safe single-agent removal need `0.4.0+`). If `--storage` or `--dry-run` is missing, upgrade
-or install from GitHub instead, replacing `shiftnote` with `git+https://github.com/RealFoye/shiftnote` in the
-command you used (with pipx, add `--force`).
+`doctor --agent`, and safe single-agent removal need `0.4.0+`; native Windows hooks need `0.5.0+`). If a needed
+flag or version is missing, upgrade or install from GitHub instead, replacing `shiftnote` with
+`git+https://github.com/RealFoye/shiftnote` in the command you used (with pipx, add `--force`).
 
 **If it fails:**
 
@@ -109,6 +109,15 @@ If the user runs one agent inside an isolated environment (such as Cage or a con
 3. After the user confirms the preview, drop `--dry-run` (optionally add `--env <label>` if the user wants an explicit environment tag), then verify only that target with `shiftnote doctor --agent claude-code`.
 4. Remind the user how check trust works in `--storage private` mode: hooks read the shared handoff record immediately, and already-initialized unlocked projects in scope are trusted on this machine during install. If `.shiftnote/config.toml` is new or edited by another environment, hooks skip running checks automatically and instruct the agent to show the check commands in chat and ask whether to run `shiftnote check` to verify and trust them on this machine. Projects with `[goals] lock = true` (or an existing `.shiftnote/approved.json`) still require `shiftnote approve` in an interactive terminal.
 5. To undo only that agent later while keeping shared settings and other agents intact: `shiftnote install claude-code --global --remove`.
+
+### Windows notes (verify local client paths and shell on this machine)
+
+If the user is on Windows:
+
+1. **WSL first:** ask whether they do their coding inside WSL. If yes, install and configure shiftnote inside WSL as Linux.
+2. **Native Windows defaults (`0.5.0+`):** shiftnote writes native hook commands (`shiftnote hook <agent> <event> --global`, with no POSIX `sh -c` or `env`) into `%USERPROFILE%\.claude\settings.json` (`%CLAUDE_CONFIG_DIR%` if set), `%USERPROFILE%\.codex\hooks.json` (`%CODEX_HOME%` if set), `%USERPROFILE%\.gemini\config\hooks.json`, and `%USERPROFILE%\.config\shiftnote\config.toml`.
+3. **Verify each installed app's actual config path on this PC:** real Windows desktop apps, portable installs, or custom launchers may store settings in `%APPDATA%`, `%LOCALAPPDATA%`, or a custom `CLAUDE_CONFIG_DIR` / `CODEX_HOME` instead of `%USERPROFILE%\.<tool>`. Check on the user's machine where each agent they use actually reads its hooks (inspect existing config folders or the client's `/hooks` / settings screen). If a client reads a different path, tell the user and ask before setting `CLAUDE_CONFIG_DIR` / `CODEX_HOME` or placing the shiftnote hook entries in that path.
+4. **Verify that hooks actually fire:** after starting a new session, run `shiftnote doctor`. If `doctor` still reports `never fired here`, check whether that client executes hooks via `cmd.exe`, PowerShell, or Git Bash, whether `shiftnote` is on that shell's `PATH`, and whether the client read a different config file. Never patch shiftnote's installed Python package files; adjust only hook config paths or `PATH` (or fall back to the manual `AGENTS.md` protocol) with the user's OK.
 
 It writes:
 
@@ -252,6 +261,8 @@ Tell the user:
 
 ## Not tested
 
-shiftnote is tested on macOS and Linux, with Python 3.11–3.15. It hasn't been tested on Windows. Global hooks,
-isolated-environment setups (`--storage private`), and read-only session propagation are tested with simulated
-hook payloads and cross-environment replay, not yet end-to-end inside every real agent app.
+shiftnote is tested in CI on Ubuntu Linux and Windows (`windows-latest`) with Python 3.11–3.15, and on macOS
+with Python 3.11–3.15 (plus a clean install check on macOS before each release). Windows passes the full CI test
+suite, but end-to-end hook execution inside real Windows desktop/CLI agent apps (Claude Code, Codex, Antigravity)
+has not been verified yet; the same applies to global hooks, isolated-environment setups (`--storage private`),
+and read-only session propagation, which are tested with simulated hook payloads and cross-environment replay.

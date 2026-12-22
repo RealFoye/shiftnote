@@ -108,7 +108,7 @@ This writes hooks into each agent's user settings (`~/.claude/settings.json`, `~
 - Every session gets the brief, its commands are recorded, and its stops are handled. Nothing to install per project.
 - A session opened in a folder above a project, say one holding several projects and your notes, gets that project's brief and is followed into the project it works in.
 
-Projects outside those folders are left alone, and so are those inside a folder you skip with `--exclude DIR`, such as clones of other people's repositories: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. Use `--dry-run` to preview changes without writing, `--add-folder DIR` to add folders without replacing existing ones, `shiftnote install <agent> --global --remove` to remove hooks for a single agent while keeping shared settings, or `shiftnote install --global --remove` to undo all global hooks. Global hooks need shiftnote 0.3.0 or later on PATH; `--dry-run`, `--add-folder`, `--storage private`, `--env`, `doctor --agent`, and safe single-agent removal need 0.4.0 or later.
+Projects outside those folders are left alone, and so are those inside a folder you skip with `--exclude DIR`, such as clones of other people's repositories: a global hook never runs the checks of a repository you just cloned from someone else, unless you put it in your folders. Codex asks you once to trust the new hooks in `/hooks`. Use `--dry-run` to preview changes without writing, `--add-folder DIR` to add folders without replacing existing ones, `shiftnote install <agent> --global --remove` to remove hooks for a single agent while keeping shared settings, or `shiftnote install --global --remove` to undo all global hooks. Global hooks need shiftnote 0.3.0 or later on PATH; `--dry-run`, `--add-folder`, `--storage private`, `--env`, `doctor --agent`, and safe single-agent removal need 0.4.0 or later; native Windows hook support needs 0.5.0 or later.
 
 ### Isolated environments (optional: containers, VMs, remote workspaces, or Cage)
 
@@ -216,7 +216,7 @@ Checked against each agent's hook documentation, then run for real with all thre
 | Turn cut off by an error, e.g. a usage limit | yes (`StopFailure`) | no hook event; the next brief notices the unfinished turn | yes (`Stop` with an error reason) |
 | Global hooks, once for all projects | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR` respected) | `~/.codex/hooks.json` (`$CODEX_HOME` respected), trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
 
-Global hooks (v0.3) and isolated-environment support, private local storage, and read-only zero-write hooks (v0.4) are tested with recorded/simulated hook payloads and cross-environment replay; end-to-end verification in every real agent app is pending.
+Global hooks (v0.3), isolated-environment support, private local storage, and read-only zero-write hooks (v0.4), and native Windows hooks/CLI compatibility (v0.5) pass the automated test suite (including `windows-latest` CI), while end-to-end verification inside every real agent app — especially real Windows desktop/CLI clients — is pending. For Windows installs, [docs/AGENT_START.md](https://github.com/RealFoye/shiftnote/blob/main/docs/AGENT_START.md) guides the agent to verify each local app's actual config path and shell on the user's machine.
 
 ## Configuration
 
@@ -274,7 +274,7 @@ The **goal lock** is optional. With it on, agents can only *propose* goal change
 
 ## Status
 
-Alpha (v0.4).
+Alpha (v0.5).
 
 **Real agents.** Two rounds in real Claude Code, Codex and Antigravity sessions found and fixed eight problems, and the second round confirmed the first round's fixes. Setting up the experiment below found one more: shiftnote failed inside Codex's sandbox, where `.git` is read-only. That is fixed too.
 
@@ -307,7 +307,7 @@ Checks before pushing or releasing:
 - **Changelog.** Each version's changes are listed in [CHANGELOG.md](https://github.com/RealFoye/shiftnote/blob/main/CHANGELOG.md).
 - **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
 
-Passed for 0.3.0: CI on Ubuntu with Python 3.11, 3.12, 3.13, 3.14 and 3.15 and on macOS with Python 3.11, 3.14 and 3.15, and the clean install check on macOS with Python 3.12, 3.13 and 3.14. Pushes run CI on Ubuntu only: GitHub often has no macOS runner to spare, and a job that never gets one fails the run. macOS CI runs when started by hand (the `test-macos` workflow), and the clean install check runs on macOS before each release. Windows hasn't been tested.
+Passed for 0.5.0: CI on Ubuntu (`ubuntu-latest`) and Windows (`windows-latest`) with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS. Pushes run CI on Ubuntu and Windows: GitHub often has no macOS runner to spare, and a job that never gets one fails the run. macOS CI runs when started by hand (the `test-macos` workflow), and the clean install check runs on macOS before each release. **Windows note:** Windows CI passes all automated tests, while end-to-end verification inside real Windows agent apps (Claude Code, Codex, Antigravity) is still pending.
 
 ## License
 
