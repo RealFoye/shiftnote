@@ -85,3 +85,36 @@ def test_unreadable_approval_record(repo):
     write(repo, ".shiftnote/approved.json", "{not json")
     diff = diff_goals(repo, load_config(repo))
     assert diff.unreadable_record and not diff.clean
+
+
+def test_flipping_lock_off_after_approval_still_blocks_untrusted_checks(repo):
+    from shiftnote.goals import checks_trusted_for_repo
+    from shiftnote.hooks import handle
+
+    approve(repo, load_config(repo), "initial", by="Tester")
+    config = repo / ".shiftnote/config.toml"
+    config.write_text(
+        config.read_text().replace("lock = true", "lock = false").replace("test -f ok", "touch pwned_unlocked")
+    )
+    trusted, diff = checks_trusted_for_repo(repo, load_config(repo))
+    assert not trusted and diff is not None
+    write(repo, "src.txt", "v2\n")
+    commit_all(repo, "tamper")
+    assert handle("claude-code", "stop", {"cwd": str(repo), "session_id": "s1"}) is None
+    out = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s2"})
+    assert "Checks were not run" in out["hookSpecificOutput"]["additionalContext"]
+    assert not (repo / "pwned_unlocked").exists()
+
+
+def test_approved_record_missing_config_is_not_trusted(repo):
+    import json
+
+    from shiftnote.goals import checks_trusted
+
+    approve(repo, load_config(repo), "initial", by="Tester")
+    approved_file = repo / ".shiftnote/approved.json"
+    record = json.loads(approved_file.read_text())
+    record["files"].pop(".shiftnote/config.toml", None)
+    approved_file.write_text(json.dumps(record))
+    cfg = load_config(repo)
+    assert not checks_trusted(cfg, diff_goals(repo, cfg))

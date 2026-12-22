@@ -47,7 +47,16 @@ def isolated_git(monkeypatch, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    for var in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "SHIFTNOTE_HOOK_SCOPE"):
+    for var in (
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "SHIFTNOTE_HOOK_SCOPE",
+        "SHIFTNOTE_LOCAL_STORAGE",
+        "SHIFTNOTE_ENV",
+        "SHIFTNOTE_READ_ONLY",
+    ):
         monkeypatch.delenv(var, raising=False)
 
 

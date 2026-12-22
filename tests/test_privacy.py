@@ -147,3 +147,58 @@ def test_exit_codes(tmp_path):
     (tmp_path / "dirty.txt").write_text("/ho" + "me/alice/x\n")
     proc = subprocess.run(run, capture_output=True, text=True)
     assert proc.returncode == 1 and "dirty.txt:1: personal path" in proc.stdout
+
+
+def test_private_storage_keeps_fake_secrets_out_of_shared_repo_and_doctor(repo, tmp_path, monkeypatch):
+    from shiftnote.doctor import diagnose, render
+    from shiftnote.hooks import handle
+    from shiftnote.install import install_global
+    from shiftnote.review import build_review
+
+    fake_prompt = "PRIVATE_PROMPT_" + "MARKER_9911"
+    fake_output = "PRIVATE_OUTPUT_" + "MARKER_8822"
+    fake_acct = "acct_" + "SECRET_TOKEN_7733"
+
+    home = tmp_path / "isolated-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude-accounts" / fake_acct))
+    install_global(["claude-code"], folders=[str(repo)], create=False, storage="private", env_label="isolated")
+
+    payload = {
+        "cwd": str(repo),
+        "session_id": "priv-1",
+        "model": "claude-opus-5-5",
+        "prompt": fake_prompt,
+        "transcript_path": str(home / fake_acct / "transcript.jsonl"),
+    }
+    handle("claude-code", "session-start", payload, scope="global")
+    handle(
+        "claude-code",
+        "post-tool-use",
+        {
+            **payload,
+            "tool_name": "Bash",
+            "tool_input": {"command": f"echo {fake_output}"},
+            "tool_response": {"stdout": fake_output},
+        },
+        scope="global",
+    )
+    handle("claude-code", "stop", {**payload, "stop_hook_active": True}, scope="global")
+
+    # Raw private directories must not be created inside the shared repo.
+    for subdir in ("commands", "payloads", "sessions", "events", "objects"):
+        assert not (repo / ".shiftnote" / "local" / subdir).exists()
+
+    # None of the fake markers may appear in any shared repo file or diagnostic/review output.
+    shared_text = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in repo.rglob("*")
+        if p.is_file() and ".git" not in p.parts
+    )
+    doctor_text, _ = render(diagnose(repo, agent="claude-code"))
+    review_text = build_review(repo)
+    for marker in (fake_prompt, fake_output, fake_acct):
+        assert marker not in shared_text
+        assert marker not in doctor_text
+        assert marker not in review_text

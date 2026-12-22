@@ -339,3 +339,453 @@ def test_doctor_counts_global_hooks_for_projects_in_the_folders(repo, tmp_path):
     findings = [f.text for f in diagnose(repo)]
     assert "this project is inside your folders, so the global hooks act here" in findings
     assert "codex: covered by your global hooks" in findings
+
+
+# --- Stage 1: native compatibility (no Cage, no Duet) ---------------------------------------
+
+
+def _fake_path_with_shiftnote(tmp_path: Path, monkeypatch) -> Path:
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir(exist_ok=True)
+    cmd = bin_dir / "shiftnote"
+    cmd.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m shiftnote "$@"\n')
+    cmd.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    return bin_dir
+
+
+def test_native_claude_code_full_lifecycle_without_cage_or_duet(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    app = project(work / "native-app")
+
+    # Preview writes nothing.
+    assert cli.main(["install", "claude-code", "--global", "--folder", str(work), "--dry-run"]) == 0
+    preview_out = capsys.readouterr().out
+    assert "dry run: no files were changed" in preview_out
+    assert load_user_config() is None and not global_files()["claude-code"].exists()
+
+    # Keep pre-existing third-party hook and install native claude-code global hooks.
+    cc_file = global_files()["claude-code"]
+    cc_file.parent.mkdir(parents=True)
+    cc_file.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other-hook"}]}]}}))
+    assert cli.main(["install", "claude-code", "--global", "--folder", str(work)]) == 0
+    capsys.readouterr()
+
+    # Simulated native Claude Code session: start, bash success, bash failure, handoff, commit, stop, stop-failure.
+    out = claude(app, "session-start", scope="global", model="claude-opus-5-5")
+    assert context(out).startswith("# shiftnote brief")
+    claude(
+        app,
+        "post-tool-use-failure",
+        scope="global",
+        tool_name="Bash",
+        tool_input={"command": "python3 -c 'import sys; sys.exit(2)'"},
+        error="Exit code 2\nfailed check",
+    )
+    eid = local_commands(app)[0]["id"]
+    append_handoff(app, f"native marker [{eid}]")
+    write(app, "src.txt", "native-v2\n")
+    commit_all(app, "native feature")
+    assert claude(app, "stop", scope="global", model="claude-opus-5-5") is None
+
+    monkeypatch.chdir(app)
+    assert cli.main(["doctor", "--agent", "claude-code"]) == 0
+    doc_out = capsys.readouterr().out
+    assert "claude-code: covered by your global hooks" in doc_out
+    assert "last hook call just now" in doc_out and "in this environment" in doc_out
+    assert "HANDOFF.md is readable" in doc_out
+    assert "codex:" not in doc_out and "antigravity:" not in doc_out
+
+    assert cli.main(["review", "--agent", "claude-code"]) == 0
+    rev_out = capsys.readouterr().out
+    assert "native feature" in rev_out and eid in rev_out
+
+    # Uninstall single native target keeps third-party hook, backup, and project records.
+    assert cli.main(["install", "claude-code", "--global", "--remove"]) == 0
+    assert handlers(json.loads(cc_file.read_text()), "Stop") == ["other-hook"]
+    assert cc_file.with_name("settings.json.shiftnote-backup").is_file()
+    assert (app / "HANDOFF.md").is_file()
+
+
+def test_single_agent_uninstall_preserves_shared_config_and_other_agents(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    app = project(work / "app")
+    assert cli.main(["install", "--global", "--folder", str(work), "--exclude", str(work / "skip")]) == 0
+    capsys.readouterr()
+
+    # Dry-run single removal shows shared config is kept and changes nothing.
+    assert cli.main(["install", "claude-code", "--global", "--remove", "--dry-run"]) == 0
+    dry_out = capsys.readouterr().out
+    assert "would keep shared config" in dry_out and "dry run" in dry_out
+    assert "shiftnote hook claude-code" in global_files()["claude-code"].read_text()
+
+    # Actual single-agent removal drops only claude-code; config.toml, codex, and antigravity remain intact.
+    assert cli.main(["install", "claude-code", "--global", "--remove"]) == 0
+    out = capsys.readouterr().out
+    assert "kept ~/.config/shiftnote/config.toml" in out
+    assert load_user_config() is not None
+    assert load_user_config().folders == (work.resolve(),)
+    assert "shiftnote hook claude-code" not in global_files()["claude-code"].read_text()
+    assert "shiftnote hook codex" in global_files()["codex"].read_text()
+    assert "shiftnote" in json.loads(global_files()["antigravity"].read_text())
+    # Codex global hooks still work on the project.
+    codex_out = handle("codex", "session-start", {"cwd": str(app), "session_id": "cx-after"}, scope="global")
+    assert context(codex_out).startswith("# shiftnote brief")
+
+    # Full removal (no target) deletes the shared config as before.
+    assert cli.main(["install", "--global", "--remove"]) == 0
+    assert load_user_config() is None
+
+
+def test_non_claude_user_does_not_get_pushed_to_install_claude(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    app = project(work / "app")
+    assert cli.main(["install", "codex", "--global", "--folder", str(work)]) == 0
+    capsys.readouterr()
+
+    monkeypatch.chdir(app)
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "Result: PASS." in out
+    assert "fix: shiftnote install claude-code" not in out
+    assert "fix: shiftnote install --global" not in out
+
+    assert cli.main(["doctor", "--agent", "codex"]) == 0
+    codex_only = capsys.readouterr().out
+    assert "claude-code" not in codex_only and "antigravity" not in codex_only
+
+
+def test_legacy_records_stay_readable_and_marked_unknown(repo, capsys, monkeypatch):
+    # Legacy 0.3.0 session record without runtime field.
+    legacy = {
+        "version": 1,
+        "key": "20261210-000000-claude-code-legacy000001",
+        "agent": "claude-code",
+        "models": ["claude-opus-5-5"],
+        "started_at": "2026-12-10T00:00:00+00:00",
+        "last_seen_at": "2026-12-10T00:10:00+00:00",
+        "commits": [],
+        "handoff": {"added": {"decisions": ["- legacy decision"]}, "removed": {}},
+    }
+    write(repo, f".shiftnote/sessions/{legacy['key']}.json", json.dumps(legacy))
+    monkeypatch.chdir(repo)
+
+    assert cli.main(["review", "--agent", "claude-code"]) == 0
+    out = capsys.readouterr().out
+    assert "env: unknown" in out and "legacy decision" in out
+
+    assert cli.main(["review", "--env", "unknown"]) == 0
+    assert legacy["key"] in capsys.readouterr().out
+
+    # Legacy Claude Code records must never be attributed to Cage.
+    assert cli.main(["review", "--env", "cage"]) == 0
+    assert "No sessions found" in capsys.readouterr().out
+
+
+def test_dual_environment_coexistence_and_independent_lifecycle(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    shared = project(tmp_path / "shared-proj")
+    home_native = tmp_path / "home-native"
+    home_iso = tmp_path / "home-isolated"
+    home_native.mkdir()
+    home_iso.mkdir()
+
+    # Environment 1: native Claude Code.
+    monkeypatch.setenv("HOME", str(home_native))
+    assert cli.main(["install", "claude-code", "--global", "--folder", str(shared), "--env", "native"]) == 0
+    capsys.readouterr()
+    claude(shared, "session-start", scope="global", session_id="nat-1", model="claude-opus-5-5")
+    append_handoff(shared, "from native env")
+    write(shared, "src.txt", "nat\n")
+    commit_all(shared, "native commit")
+    assert claude(shared, "stop", scope="global", session_id="nat-1", model="claude-opus-5-5") is None
+
+    # Environment 2: isolated Claude Code with CLAUDE_CONFIG_DIR + private storage.
+    monkeypatch.setenv("HOME", str(home_iso))
+    iso_cfg = home_iso / "acct-a"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(iso_cfg))
+    assert (
+        cli.main(
+            [
+                "install",
+                "claude-code",
+                "--global",
+                "--folder",
+                str(shared),
+                "--no-create",
+                "--storage",
+                "private",
+                "--env",
+                "isolated",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    claude(shared, "session-start", scope="global", session_id="iso-1", model="claude-opus-5-5")
+    append_handoff(shared, "from isolated env")
+    write(shared, "src.txt", "iso\n")
+    commit_all(shared, "isolated commit")
+    assert claude(shared, "stop", scope="global", session_id="iso-1", model="claude-opus-5-5") is None
+
+    # Removing Environment 2 does not affect Environment 1.
+    assert cli.main(["install", "claude-code", "--global", "--remove"]) == 0
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.setenv("HOME", str(home_native))
+    assert "shiftnote hook claude-code" in global_files()["claude-code"].read_text()
+
+    # Both sessions appear under the single claude-code role and filter cleanly by --env.
+    monkeypatch.chdir(shared)
+    capsys.readouterr()
+    assert cli.main(["review", "--agent", "claude-code"]) == 0
+    all_cc = capsys.readouterr().out
+    assert "native commit" in all_cc and "isolated commit" in all_cc
+    assert cli.main(["review", "--agent", "claude-code", "--env", "isolated"]) == 0
+    only_iso = capsys.readouterr().out
+    assert "isolated commit" in only_iso and "native commit" not in only_iso
+
+
+# --- Stage 2: cross-environment preview, doctor isolation, scripts, and relay chains --------
+
+
+def test_preview_folder_replace_vs_add_folder_and_claude_config_dir(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    dir_a = tmp_path / "dir a"
+    dir_b = tmp_path / "中文 目录"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    acct = tmp_path / "claude-account-1"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(acct))
+
+    # Pre-seed default ~/.claude/settings.json with global hooks to trigger stacking warning.
+    default_cc = Path.home() / ".claude" / "settings.json"
+    default_cc.parent.mkdir(parents=True)
+    default_cc.write_text(json.dumps({"hooks": claude_code_hooks(GLOBAL)}))
+
+    # First install into dir_a with CLAUDE_CONFIG_DIR.
+    assert cli.main(["install", "claude-code", "--global", "--folder", str(dir_a), "--no-create"]) == 0
+    capsys.readouterr()
+    assert (acct / "settings.json").is_file()
+
+    # Preview replacing with dir_b warns that dir_a would be dropped and warns about stacked default hooks.
+    assert cli.main(["install", "claude-code", "--global", "--folder", str(dir_b), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "source=CLAUDE_CONFIG_DIR" in out
+    assert "WARNING: --folder replaces existing folders" in out
+    assert "use --add-folder" in out
+    assert "also contains shiftnote hooks" in out
+    assert load_user_config().folders == (dir_a.resolve(),)
+
+    # --add-folder merges without dropping dir_a; repeat install produces no duplicate hooks.
+    assert cli.main(["install", "claude-code", "--global", "--add-folder", str(dir_b)]) == 0
+    assert cli.main(["install", "claude-code", "--global", "--add-folder", str(dir_b)]) == 0
+    assert load_user_config().folders == (dir_a.resolve(), dir_b.resolve())
+    data = json.loads((acct / "settings.json").read_text())
+    assert sum("shiftnote hook" in c for c in handlers(data, "Stop")) == 1
+
+    # Missing shiftnote on PATH produces clear warning in preview.
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    capsys.readouterr()
+    assert cli.main(["install", "claude-code", "--global", "--dry-run"]) == 0
+    assert "NOT FOUND on PATH" in capsys.readouterr().out
+
+
+def test_install_agent_global_script_previews_by_default_and_applies(tmp_path, monkeypatch):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    repo_dir = project(tmp_path / "共享 仓库")
+    script = Path(__file__).resolve().parent.parent / "scripts" / "install_agent_global.sh"
+
+    # Default run is preview-only: writes nothing.
+    preview = subprocess.run(["sh", str(script)], cwd=repo_dir, capture_output=True, text=True)
+    assert preview.returncode == 0, preview.stderr
+    assert "PREVIEW" in preview.stdout and "dry run: no files were changed" in preview.stdout
+    assert load_user_config() is None
+
+    # --apply installs only claude-code with private storage and runs doctor --agent claude-code.
+    applied = subprocess.run(["sh", str(script), "--apply"], cwd=repo_dir, capture_output=True, text=True)
+    assert applied.returncode == 0, applied.stderr
+    cfg = load_user_config()
+    assert cfg is not None and cfg.local_storage == "private" and cfg.create is False
+    assert cfg.folders == (repo_dir.resolve(),)
+    assert global_files()["claude-code"].is_file()
+    assert not global_files()["codex"].exists()
+    assert not global_files()["antigravity"].exists()
+
+
+def test_doctor_isolates_environment_receipts_and_reports_excluded_and_legacy(tmp_path, monkeypatch, capsys):
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    app = project(work / "测试 项目")
+    home_mac = tmp_path / "home-mac"
+    home_linux = tmp_path / "home-linux"
+    home_mac.mkdir()
+    home_linux.mkdir()
+
+    # Env 1 (Mac, default repo storage) fires claude-code hook, leaving legacy .shiftnote/local/payloads/.
+    monkeypatch.setenv("HOME", str(home_mac))
+    install_global(["claude-code"], folders=[str(work)])
+    claude(app, "session-start", scope="global", session_id="mac-old")
+    assert (app / ".shiftnote/local/payloads/claude-code-session-start.json").is_file()
+
+    # Env 2 (Linux container, private storage) installs claude-code; doctor must NOT count Mac's old payload.
+    monkeypatch.setenv("HOME", str(home_linux))
+    install_global(["claude-code"], folders=[str(app)], create=False, storage="private")
+    monkeypatch.chdir(app)
+    assert cli.main(["doctor", "--agent", "claude-code"]) == 0
+    out = capsys.readouterr().out
+    assert "never fired in this environment" in out
+    assert "local_storage is private, but legacy directories still exist" in out
+    # Legacy files must never be deleted automatically.
+    assert (app / ".shiftnote/local/payloads/claude-code-session-start.json").is_file()
+
+    # Once Env 2 actually fires a hook, doctor confirms it fired in THIS environment.
+    claude(app, "session-start", scope="global", session_id="linux-new")
+    assert cli.main(["doctor", "--agent", "claude-code"]) == 0
+    out2 = capsys.readouterr().out
+    assert "last hook call just now" in out2 and "in this environment" in out2
+
+    # Excluded project is reported specifically as excluded, not merely outside.
+    install_global(["claude-code"], folders=[str(work)], exclude=[str(app)], storage="private")
+    capsys.readouterr()
+    assert cli.main(["doctor", "--agent", "claude-code"]) == 0
+    assert "excluded by your global config" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        [
+            ("mac", "codex", "gpt-5.2-codex", "MARK-R1-CODEX-1"),
+            ("linux", "claude-code", "claude-opus-5-5", "MARK-R1-CLAUDE-2"),
+            ("mac", "antigravity", "gemini-4-neon", "MARK-R1-AG-3"),
+            ("mac", "codex", "gpt-5.2-codex", "MARK-R1-CODEX-4"),
+        ],
+        [
+            ("mac", "antigravity", "gemini-4-neon", "MARK-R2-AG-1"),
+            ("linux", "claude-code", "claude-opus-5-5", "MARK-R2-CLAUDE-2"),
+            ("mac", "codex", "gpt-5.2-codex", "MARK-R2-CODEX-3"),
+            ("mac", "antigravity", "gemini-4-neon", "MARK-R2-AG-4"),
+        ],
+    ],
+)
+def test_cross_env_relay_sequences_preserve_markers_evidence_and_attribution(tmp_path, monkeypatch, sequence):
+    from shiftnote import user
+    from shiftnote.evidence import load_evidence
+    from shiftnote.review import build_review
+
+    _fake_path_with_shiftnote(tmp_path, monkeypatch)
+    host_dir = tmp_path / "host workspace"
+    real_repo = project(host_dir / "中文 项目")
+    container_mount = tmp_path / "container-mount"
+    container_mount.mkdir()
+    mounted_repo = container_mount / "中文 项目"
+    mounted_repo.symlink_to(real_repo)
+
+    home_mac = tmp_path / "home-mac"
+    home_linux = tmp_path / "home-linux"
+    home_mac.mkdir()
+    home_linux.mkdir()
+
+    # Configure Mac (codex + antigravity) and Linux (claude-code only), both using private storage.
+    monkeypatch.setenv("HOME", str(home_mac))
+    install_global(["codex", "antigravity"], folders=[str(host_dir)], create=False, storage="private", env_label="host")
+    monkeypatch.setenv("HOME", str(home_linux))
+    install_global(["claude-code"], folders=[str(mounted_repo)], create=False, storage="private", env_label="isolated")
+
+    def start_payload(agent, repo_path, sid, model):
+        if agent == "antigravity":
+            return {"workspacePaths": [str(repo_path)], "conversationId": sid, "modelName": model}
+        return {"cwd": str(repo_path), "session_id": sid, "model": model, "source": "startup"}
+
+    def cmd_payload(agent, repo_path, sid, model, cmd_str):
+        if agent == "antigravity":
+            return {
+                "workspacePaths": [str(repo_path)],
+                "conversationId": sid,
+                "modelName": model,
+                "toolCall": {"name": "run_command", "args": {"CommandLine": cmd_str}},
+                "result": "Command exited with code 0.\n\nCommand output:\nok",
+            }
+        if agent == "codex":
+            return {
+                "cwd": str(repo_path),
+                "session_id": sid,
+                "model": model,
+                "tool_name": "Bash",
+                "tool_input": {"command": cmd_str},
+                "tool_response": '{"exit_code": 0, "output": "ok"}',
+            }
+        return {
+            "cwd": str(repo_path),
+            "session_id": sid,
+            "model": model,
+            "tool_name": "Bash",
+            "tool_input": {"command": cmd_str},
+            "tool_response": {"stdout": "ok"},
+        }
+
+    def stop_payload(agent, repo_path, sid, model):
+        if agent == "antigravity":
+            return {
+                "workspacePaths": [str(repo_path)],
+                "conversationId": sid,
+                "modelName": model,
+                "terminationReason": "NO_TOOL_CALL",
+                "fullyIdle": True,
+            }
+        return {"cwd": str(repo_path), "session_id": sid, "model": model}
+
+    prev_marker = None
+    prev_eid = None
+    for idx, (side, agent, model, marker) in enumerate(sequence, 1):
+        monkeypatch.setenv("HOME", str(home_mac if side == "mac" else home_linux))
+        monkeypatch.setattr(user, "os_name", lambda s=side: "macos" if s == "mac" else "linux")
+        repo_path = real_repo if side == "mac" else mounted_repo
+        sid = f"{agent}-hop-{idx}"
+
+        out = handle(agent, "session-start", start_payload(agent, repo_path, sid, model), scope="global")
+        brief_text = (
+            out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            if agent == "antigravity"
+            else out["hookSpecificOutput"]["additionalContext"]
+        )
+        if prev_marker:
+            assert prev_marker in brief_text
+        if prev_eid:
+            assert prev_eid in brief_text and "MISSING" not in brief_text
+
+        handle(
+            agent,
+            "post-tool-use",
+            cmd_payload(agent, repo_path, sid, model, f"python3 -c 'print(\"{marker}\")'"),
+            scope="global",
+        )
+        eid = local_commands(repo_path)[-1]["id"]
+        append_handoff(repo_path, f"{marker} verified [{eid}]")
+        write(repo_path, "src.txt", f"{marker}\n")
+        commit_all(repo_path, f"commit {marker}")
+        assert handle(agent, "stop", stop_payload(agent, repo_path, sid, model), scope="global") in (None, {})
+        assert load_evidence(repo_path, eid) is not None
+        prev_marker, prev_eid = marker, eid
+
+    # Review sees all three roles, models, markers, evidence, and environments; shared .shiftnote/local has no raw logs.
+    for subdir in ("commands", "payloads", "sessions", "events", "objects"):
+        assert not (real_repo / ".shiftnote" / "local" / subdir).exists()
+    review = build_review(real_repo)
+    for role in ("codex", "claude-code", "antigravity"):
+        assert role in review
+    for _, _, _, marker in sequence:
+        assert marker in review
+    assert "macos (host)" in review and "linux (isolated)" in review
+
+
+def test_worktrees_get_distinct_private_state_dirs(tmp_path):
+    from shiftnote.user import repo_state_dir
+
+    main_repo = project(tmp_path / "main-repo")
+    wt = tmp_path / "wt-branch"
+    git(main_repo, "worktree", "add", "-q", "-b", "side", str(wt))
+    assert repo_state_dir(main_repo) != repo_state_dir(wt)

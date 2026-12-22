@@ -116,3 +116,68 @@ def test_work_recorded_by_another_session_is_not_credited_again(repo):
     observe(repo, st)
     assert theirs not in credited(st)
     assert "- codex: chose SQLite" not in entries(st)
+
+
+def test_cross_environment_private_storage_keeps_attribution_and_cutoff(repo, tmp_path, monkeypatch):
+    from shiftnote.brief import build_brief
+    from shiftnote.config import load_config
+    from shiftnote.evidence import load_evidence, local_commands
+    from shiftnote.hooks import handle
+    from shiftnote.review import build_review
+
+    home_host = tmp_path / "home-host"
+    home_iso = tmp_path / "home-iso"
+    home_host.mkdir()
+    home_iso.mkdir()
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
+
+    # Host runs codex, cites evidence, commits, and stops.
+    monkeypatch.setenv("HOME", str(home_host))
+    monkeypatch.setenv("SHIFTNOTE_ENV", "host-env")
+    handle("codex", "session-start", {"cwd": str(repo), "session_id": "cx-1", "model": "gpt-5.2-codex"})
+    handle(
+        "codex",
+        "post-tool-use",
+        {
+            "cwd": str(repo),
+            "session_id": "cx-1",
+            "model": "gpt-5.2-codex",
+            "tool_name": "Bash",
+            "tool_input": {"command": "python3 -c 'print(42)'"},
+            "tool_response": '{"exit_code": 0, "output": "42"}',
+        },
+    )
+    eid = local_commands(repo)[0]["id"]
+    append_handoff(repo, f"host decision backed by [{eid}]")
+    write(repo, "src.txt", "host-change\n")
+    commit_all(repo, "host commit")
+    assert handle("codex", "stop", {"cwd": str(repo), "session_id": "cx-1", "model": "gpt-5.2-codex"}) is None
+    assert not (repo / ".shiftnote/local/commands").exists()
+    assert load_evidence(repo, eid) is not None
+
+    # Isolated environment cannot see host raw command logs, yet verifies saved evidence and keeps own credit.
+    monkeypatch.setenv("HOME", str(home_iso))
+    monkeypatch.setenv("SHIFTNOTE_ENV", "isolated-env")
+    assert local_commands(repo) == []
+    brief = build_brief(repo, load_config(repo))
+    assert f"host decision backed by [{eid}]" in brief
+    assert "by codex (gpt-5.2-codex)" in brief
+    assert f"[{eid}:" in brief and "MISSING" not in brief
+
+    # Isolated environment starts Claude Code, edits handoff, then gets cut off (StopFailure).
+    handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "cc-iso-1", "model": "claude-opus-5-5"})
+    append_handoff(repo, "isolated progress note")
+    handle(
+        "claude-code",
+        "post-tool-use",
+        {"cwd": str(repo), "session_id": "cc-iso-1", "tool_name": "Edit", "tool_input": {"file_path": "HANDOFF.md"}},
+    )
+    handle("claude-code", "stop-failure", {"cwd": str(repo), "session_id": "cc-iso-1", "error": "rate_limit"})
+
+    # Back on host (which already has an older local state): brief must still report the newer isolated cut-off.
+    monkeypatch.setenv("HOME", str(home_host))
+    monkeypatch.setenv("SHIFTNOTE_ENV", "host-env")
+    next_brief = build_brief(repo, load_config(repo))
+    assert "was cut off (rate_limit)" in next_brief
+    review = build_review(repo)
+    assert "env: " in review and "isolated-env" in review and "host-env" in review

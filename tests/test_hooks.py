@@ -301,3 +301,155 @@ def test_a_handoff_first_seen_at_stop_resets_only_one_turn(repo):
     assert claude(repo, "stop") is None
     assert claude(repo, "stop") is None
     assert blocked(claude(repo, "stop"))
+
+
+def test_slow_session_start_still_deduplicates_across_scopes(repo, tmp_path, monkeypatch):
+    import os
+    import time
+
+    from shiftnote import hooks
+    from shiftnote.install import install_global
+
+    install_global(["claude-code"], folders=[str(tmp_path)])
+    payload = {"cwd": str(repo), "session_id": "slow-1", "source": "startup"}
+    orig_brief = hooks.build_brief
+
+    def slow_brief(*args, **kwargs):
+        # Age the claim file past CLAIM_SECONDS while the hook is still running; _touch_claim must refresh it.
+        claim = hooks._claim_path(repo, "claude-code", "session-start", payload)
+        old = time.time() - (hooks.CLAIM_SECONDS + 15)
+        os.utime(claim, (old, old))
+        return orig_brief(*args, **kwargs)
+
+    monkeypatch.setattr(hooks, "build_brief", slow_brief)
+    first = handle("claude-code", "session-start", payload, scope="global")
+    assert first is not None and "# shiftnote brief" in first["hookSpecificOutput"]["additionalContext"]
+    second = handle("claude-code", "session-start", payload, scope="project")
+    assert second is None
+
+
+def test_read_only_dispatch_never_forces_handoff_or_auto_init(repo, tmp_path, monkeypatch):
+    from shiftnote.install import install_global
+
+    save(repo, load_config(repo))
+    write(repo, "src.txt", "v2\n")
+    commit_all(repo, "feature")
+    # Plan mode or explicit read_only flag must allow stopping without editing HANDOFF.md.
+    assert claude(repo, "stop", permission_mode="plan") is None
+    assert claude(repo, "stop", read_only=True) is None
+    monkeypatch.setenv("SHIFTNOTE_READ_ONLY", "1")
+    assert claude(repo, "stop") is None
+
+    # Read-only dispatch must not auto-initialize a brand-new repository.
+    fresh = tmp_path / "fresh-ro"
+    fresh.mkdir()
+    git(fresh, "init", "-q", "-b", "main")
+    install_global(["claude-code"], folders=[str(tmp_path)])
+    assert handle("claude-code", "session-start", {"cwd": str(fresh), "session_id": "ro-1"}, scope="global") is None
+    assert not (fresh / ".shiftnote").exists()
+
+
+def test_cross_os_checks_distinguish_skipped_unavailable_and_failed(repo, monkeypatch):
+    from shiftnote import checks, user
+    from shiftnote.brief import build_brief
+    from shiftnote.cli import cmd_check
+
+    config = repo / ".shiftnote/config.toml"
+    config.write_text(
+        """\
+[[check]]
+name = "mac-only"
+run = "true"
+os = ["macos"]
+
+[[check]]
+name = "missing-tool"
+run = "shiftnote_no_such_command_xyz_999"
+
+[[check]]
+name = "real-fail"
+run = "echo broken; exit 3"
+"""
+    )
+    monkeypatch.setattr(user, "os_name", lambda: "linux")
+    monkeypatch.setattr(checks, "current_runtime", lambda: {"os": "linux", "label": "isolated"})
+    results = {r.name: r for r in checks.run_checks(repo, load_config(repo))}
+    assert results["mac-only"].status == "skipped" and results["mac-only"].ok
+    assert results["missing-tool"].status == "unavailable" and not results["missing-tool"].ok
+    assert results["real-fail"].status == "fail" and results["real-fail"].exit_code == 3
+
+    status, _ = save(repo, load_config(repo))
+    assert status["checks"]["mac-only"]["status"] == "skipped"
+    assert status["checks"]["missing-tool"]["status"] == "unavailable"
+    assert status["runtime"]["os"] == "linux"
+
+    brief = build_brief(repo, load_config(repo))
+    assert "not run here" in brief
+    assert "UNAVAILABLE in this environment" in brief
+
+    # If only the OS-skipped check is configured, `shiftnote check` passes with exit 0.
+    config.write_text('[[check]]\nname = "mac-only"\nrun = "false"\nos = ["macos"]\n')
+    assert cmd_check(repo, goals_only=False, staged=False) == 0
+
+
+def test_stale_cache_bounded_retry_recovers_and_warns_when_still_stale(repo, monkeypatch):
+    from shiftnote import record
+    from shiftnote.brief import build_brief
+
+    save(repo, load_config(repo))
+    # Case 1: transient unparseable status.json recovers on the 2nd attempt.
+    calls = {"n": 0}
+    orig_load = record.load_status
+
+    def flaky_load(root):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else orig_load(root)
+
+    monkeypatch.setattr(record, "load_status", flaky_load)
+    text = build_brief(repo, load_config(repo), run=False, retries=2, retry_delay=0.0)
+    assert calls["n"] == 2
+    assert "Shared directory cache may be stale" not in text
+
+    # Case 2: marker never appears after bounded retries -> explicit stale warning.
+    monkeypatch.setattr(record, "load_status", orig_load)
+    stale_text = build_brief(
+        repo, load_config(repo), run=False, expected_marker="MARKER-NOT-SYNCED", retries=2, retry_delay=0.0
+    )
+    assert "Shared directory cache may be stale" in stale_text
+    assert "MARKER-NOT-SYNCED" in stale_text
+
+
+def test_concurrent_saves_detect_conflict_and_preserve_both_sides(repo, monkeypatch):
+    from shiftnote import record
+    from shiftnote.brief import build_brief
+    from shiftnote.doctor import diagnose, render
+
+    cfg = load_config(repo)
+    first, _ = save(repo, cfg, session="session-initial")
+    assert first["revision"] == 1
+
+    orig_run_checks = record.run_checks
+    injected = {"done": False}
+
+    def concurrent_run_checks(root, cfg_arg, phase=None):
+        res = orig_run_checks(root, cfg_arg, phase)
+        if not injected["done"]:
+            injected["done"] = True
+            # Simulate another environment completing a save while our checks were running.
+            other = {**first, "revision": 2, "session": "session-other-env", "saved_at": "2026-12-22T12:00:00+00:00"}
+            (root / ".shiftnote/status.json").write_text(json.dumps(other))
+        return res
+
+    monkeypatch.setattr(record, "run_checks", concurrent_run_checks)
+    second, _ = save(repo, cfg, session="session-this-env")
+    assert second["revision"] == 3
+    assert "conflict" in second
+    conflict_file = repo / second["conflict"]["preserved"]
+    assert conflict_file.is_file()
+    preserved = json.loads(conflict_file.read_text())
+    assert preserved["preserved_record"]["session"] == "session-other-env"
+
+    brief = build_brief(repo, cfg, run=False)
+    assert "Concurrent save conflict(s) preserved under .shiftnote/conflicts/" in brief
+    doc_text, _ = render(diagnose(repo))
+    assert "concurrent save conflict" in doc_text
