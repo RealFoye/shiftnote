@@ -285,7 +285,13 @@ def build_brief(
             "these files with your next commit."
         )
     if untrusted and not read_only:
-        if goal_diff is not None and not goal_diff.approved and not goal_diff.unreadable_record:
+        if goal_diff is None:
+            attention.append(
+                f"Checks were not run automatically: {CONFIG_PATH} is new or changed since this machine last "
+                "trusted it. Show the check command(s) in .shiftnote/config.toml to the user and ask whether "
+                "to run `shiftnote check` to verify and trust them on this machine."
+            )
+        elif not goal_diff.approved and not goal_diff.unreadable_record:
             attention.append(
                 f"Checks were not run: {CONFIG_PATH} has not been approved by a human yet "
                 "(run `shiftnote approve` in a terminal before automatic checks run here)."

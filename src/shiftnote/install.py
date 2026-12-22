@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 from . import gitutil
+from .config import is_initialized, load_config
+from .goals import load_approved
 from .user import (
     SCOPE_ENV,
     STORAGE_MODES,
@@ -20,7 +22,9 @@ from .user import (
     config_path,
     current_runtime,
     format_runtime,
+    in_scope,
     load_user_config,
+    trust_config,
     write_user_config,
 )
 from .util import write_text_atomic
@@ -550,6 +554,32 @@ def preview_uninstall_global(agents: list[str], *, remove_config: bool | None = 
     return lines
 
 
+def _trust_existing_projects(cfg: UserConfig) -> None:
+    """Remember current config.toml hashes for already-initialized unlocked projects in ``cfg.folders``."""
+    candidates: list[Path] = []
+    for folder in cfg.folders:
+        if (folder / ".git").exists():
+            candidates.append(folder)
+        try:
+            for child in folder.iterdir():
+                if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():
+                    candidates.append(child)
+        except OSError:
+            continue
+    for proj in candidates:
+        if not is_initialized(proj) or not in_scope(proj, cfg):
+            continue
+        try:
+            proj_cfg = load_config(proj)
+        except ValueError:
+            continue
+        if proj_cfg.lock_goals:
+            continue
+        record, unreadable = load_approved(proj)
+        if record is None and not unreadable:
+            trust_config(proj)
+
+
 def install_global(
     agents: list[str],
     *,
@@ -576,6 +606,7 @@ def install_global(
         env_label=env_label,
     )
     done = [f"wrote {_shown(write_user_config(cfg))}: shiftnote follows projects in {', '.join(map(str, cfg.folders))}"]
+    _trust_existing_projects(cfg)
     if replaced:
         done.append(f"note: replaced previous folder scope (dropped: {', '.join(map(str, replaced))})")
     if cfg.exclude:

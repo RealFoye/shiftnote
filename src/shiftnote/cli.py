@@ -15,7 +15,7 @@ from .checks import run_checks
 from .config import APPROVALS_LOG, APPROVED_PATH, ConfigError, is_initialized, load_config
 from .doctor import diagnose, render
 from .evidence import load_evidence, promote_cited, run_and_record, summary
-from .goals import GoalDiff, approve, diff_goals
+from .goals import GoalDiff, approve, diff_goals, load_approved
 from .install import (
     INSTALLERS,
     install_git_hook,
@@ -28,7 +28,7 @@ from .record import WorkState, changed_since, needs_save, save
 from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
-from .user import STORAGE_MODES
+from .user import STORAGE_MODES, trust_config
 from .util import LockError
 
 NOT_A_TTY = (
@@ -213,6 +213,8 @@ def cmd_check(root: Path, *, goals_only: bool, staged: bool) -> int:
         else:
             print(f"shiftnote: {where} matches the approval of {diff.approved_at}.")
     if not (goals_only or staged):
+        if not cfg.lock_goals and load_approved(root) == (None, False):
+            trust_config(root)
         for result in run_checks(root, cfg):
             print(f"  {result.name}: {result.describe()} ({result.duration}s)")
             if not result.ok:
@@ -303,6 +305,8 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
     status = None
     if not if_needed or needs_save(root, cfg):
         status, results = save(root, cfg, session=cur["key"])
+        if not cfg.lock_goals and load_approved(root) == (None, False):
+            trust_config(root)
         where = (status["commit"] or "")[:7] or "no commit yet"
         print(f"shiftnote: saved at {where}" + (" (with uncommitted changes)" if status["dirty"] else ""))
         for r in results:
@@ -464,6 +468,9 @@ def main(argv: list[str] | None = None) -> int:
                 lines = install_git_hook(root)
             else:
                 lines = INSTALLERS[args.target](root, local=args.local)
+                cfg = load_config(root)
+                if not cfg.lock_goals and load_approved(root) == (None, False):
+                    trust_config(root)
             for line in lines:
                 print(f"shiftnote: {line}")
             return 0

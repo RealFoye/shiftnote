@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from .config import AGENTS_PATH, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR
+from .user import trust_config
 
 BLOCK_START = "<!-- shiftnote:start -->"
 BLOCK_END = "<!-- shiftnote:end -->"
@@ -286,4 +287,6 @@ def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
         done.append(f"{'updated' if before else 'created'} {AGENTS_PATH} (handoff protocol block)")
     else:
         done.append(f"kept {AGENTS_PATH} (protocol block already current)")
+    if not auto:
+        trust_config(root)
     return done

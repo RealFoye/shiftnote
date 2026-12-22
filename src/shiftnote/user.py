@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .config import LOCAL_DIR
+from .config import CONFIG_PATH, LOCAL_DIR
 from .util import load_json, now_iso, sha256, write_json, write_text_atomic
 
 SCOPE_ENV = "SHIFTNOTE_HOOK_SCOPE"  # "global" in the hooks `shiftnote install --global` writes
@@ -318,6 +318,36 @@ def list_receipts(root: Path, agent: str) -> list[tuple[Path, dict]]:
         if data is not None:
             items.append((path, data))
     return sorted(items, key=lambda pair: pair[0].stat().st_mtime)
+
+
+def _trusted_config_path(root: Path) -> Path:
+    return state_dir() / "trusted" / f"{repo_state_key(root)}.json"
+
+
+def config_file_hash(root: Path) -> str | None:
+    path = root / CONFIG_PATH
+    try:
+        return sha256(path.read_bytes()) if path.is_file() else None
+    except OSError:
+        return None
+
+
+def trusted_config_hash(root: Path) -> str | None:
+    """The .shiftnote/config.toml digest last trusted on this machine, or None."""
+    data = load_json(_trusted_config_path(root)) or {}
+    val = data.get("config_sha256")
+    return val if isinstance(val, str) and val else None
+
+
+def trust_config(root: Path, digest: str | None = None) -> None:
+    """Record this machine's trust in the current .shiftnote/config.toml (stored privately per machine)."""
+    digest = digest or config_file_hash(root)
+    if not digest:
+        return
+    try:
+        write_json(_trusted_config_path(root), {"config_sha256": digest, "trusted_at": now_iso()})
+    except OSError:
+        pass
 
 
 # --- which projects a session works in, for sessions opened above any project -------------

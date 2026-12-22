@@ -1,4 +1,3 @@
-import pytest
 from conftest import commit_all, git, write
 
 from shiftnote.config import APPROVALS_LOG, load_config
@@ -121,17 +120,16 @@ def test_approved_record_missing_config_is_not_trusted(repo):
     assert not checks_trusted(cfg, diff_goals(repo, cfg))
 
 
-@pytest.mark.parametrize("lock_setting", ["true", "false"])
-def test_shared_private_project_requires_approval_before_running_checks(repo, monkeypatch, lock_setting):
+def test_shared_private_locked_project_requires_approval_before_running_checks(repo, monkeypatch):
     from conftest import append_handoff
 
+    from shiftnote import cli
+    from shiftnote.goals import checks_trusted_for_repo
     from shiftnote.hooks import handle
 
     monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
     config = repo / ".shiftnote/config.toml"
-    config.write_text(
-        f'[[check]]\nname = "mark"\nrun = "touch untrusted_check.marker"\n\n[goals]\nlock = {lock_setting}\n'
-    )
+    config.write_text('[[check]]\nname = "mark"\nrun = "touch untrusted_check.marker"\n\n[goals]\nlock = true\n')
     append_handoff(repo, "existing shared context marker")
     commit_all(repo, "config without approval")
 
@@ -140,6 +138,7 @@ def test_shared_private_project_requires_approval_before_running_checks(repo, mo
     brief_text = out["hookSpecificOutput"]["additionalContext"]
     assert "existing shared context marker" in brief_text
     assert "Checks were not run" in brief_text
+    assert "shiftnote approve" in brief_text
     assert not (repo / "untrusted_check.marker").exists()
 
     write(repo, "src.txt", "v2\n")
@@ -147,6 +146,12 @@ def test_shared_private_project_requires_approval_before_running_checks(repo, mo
     commit_all(repo, "change")
     assert handle("claude-code", "stop", {"cwd": str(repo), "session_id": "s-unapproved"}) is None
     assert not (repo / "untrusted_check.marker").exists()
+
+    # Running `shiftnote check` does NOT bypass [goals] lock = true.
+    monkeypatch.chdir(repo)
+    assert cli.main(["check"]) == 0
+    (repo / "untrusted_check.marker").unlink()
+    assert not checks_trusted_for_repo(repo, load_config(repo))[0]
 
     # Once approved by a human, normal writable sessions run checks and save cleanly.
     approve(repo, load_config(repo), "approve shared checks", by="Tester")
@@ -165,3 +170,147 @@ def test_shared_private_project_requires_approval_before_running_checks(repo, mo
     out4 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-corrupt"})
     assert "Checks were not run" in out4["hookSpecificOutput"]["additionalContext"]
     assert not (repo / "tampered_check.marker").exists()
+
+
+def test_shared_private_unlocked_project_uses_per_machine_config_trust(repo, tmp_path, monkeypatch):
+    from conftest import append_handoff
+
+    from shiftnote import cli
+    from shiftnote.goals import checks_trusted_for_repo
+    from shiftnote.hooks import handle
+
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
+    config = repo / ".shiftnote/config.toml"
+    config.write_text('[[check]]\nname = "mark"\nrun = "touch shared_check.marker"\n\n[goals]\nlock = false\n')
+    append_handoff(repo, "shared unlocked context")
+    commit_all(repo, "unlocked shared config")
+
+    # Unrecognized config.toml does not run unattended; brief tells the agent to ask in chat and run `shiftnote check`.
+    out = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-new"})
+    brief_text = out["hookSpecificOutput"]["additionalContext"]
+    assert "shared unlocked context" in brief_text
+    assert "Checks were not run automatically" in brief_text
+    assert "Show the check command(s) in .shiftnote/config.toml to the user" in brief_text
+    assert "`shiftnote check`" in brief_text
+    assert "shiftnote approve" not in brief_text
+    assert not (repo / "shared_check.marker").exists()
+
+    write(repo, "src.txt", "v2\n")
+    append_handoff(repo, "note before check")
+    commit_all(repo, "change before trust")
+    assert handle("claude-code", "stop", {"cwd": str(repo), "session_id": "s-new"}) is None
+    assert not (repo / "shared_check.marker").exists()
+
+    # Once confirmed in chat and verified with `shiftnote check`, hooks trust this exact config on this machine.
+    monkeypatch.chdir(repo)
+    assert cli.main(["check"]) == 0
+    assert (repo / "shared_check.marker").is_file()
+    (repo / "shared_check.marker").unlink()
+    assert checks_trusted_for_repo(repo, load_config(repo)) == (True, None)
+
+    out2 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-trusted"})
+    assert "Checks were not run" not in out2["hookSpecificOutput"]["additionalContext"]
+    assert (repo / "shared_check.marker").is_file()
+    (repo / "shared_check.marker").unlink()
+
+    # Editing config.toml (e.g. from another environment) immediately invalidates local trust.
+    config.write_text(config.read_text().replace("shared_check.marker", "changed_check.marker"))
+    out3 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-changed"})
+    out3_ctx = out3["hookSpecificOutput"]["additionalContext"]
+    assert "Show the check command(s) in .shiftnote/config.toml to the user" in out3_ctx
+    assert not (repo / "changed_check.marker").exists()
+
+    # A no-op `save --if-needed` (e.g. when a brief-only check is added) must not trust the modified config.
+    assert cli.main(["save"]) == 0
+    assert (repo / "changed_check.marker").is_file()
+    (repo / "changed_check.marker").unlink()
+    config.write_text(
+        config.read_text() + '\n[[check]]\nname = "extra"\nrun = "touch brief_only.marker"\nwhen = ["brief"]\n'
+    )
+    assert cli.main(["save", "--if-needed"]) == 0
+    assert not (repo / "brief_only.marker").exists()
+    assert not checks_trusted_for_repo(repo, load_config(repo))[0]
+
+    # Trust is per-machine (stored under XDG_STATE_HOME): another machine does not inherit it.
+    assert cli.main(["check"]) == 0
+    assert (repo / "brief_only.marker").is_file()
+    assert checks_trusted_for_repo(repo, load_config(repo)) == (True, None)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "other-machine-state"))
+    assert checks_trusted_for_repo(repo, load_config(repo)) == (False, None)
+
+
+def test_shared_private_init_and_global_install_trust_existing_unlocked_projects(tmp_path, monkeypatch):
+    from shiftnote import cli, scaffold
+    from shiftnote.goals import checks_trusted_for_repo
+    from shiftnote.install import install_global
+
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    # 1. Explicit `init(..., auto=False)` trusts its own generated config on this machine.
+    local_proj = workspace / "local-proj"
+    local_proj.mkdir()
+    git(local_proj, "init", "-q", "-b", "main")
+    git(local_proj, "config", "user.name", "Tester")
+    git(local_proj, "config", "user.email", "tester@example.com")
+    write(local_proj, "pyproject.toml", '[project]\nname = "demo"\n')
+    scaffold.init(local_proj)
+    assert checks_trusted_for_repo(local_proj, load_config(local_proj)) == (True, None)
+
+    # 2. Existing unlocked repo created elsewhere starts untrusted, then becomes trusted upon `install_global`.
+    unlocked_proj = workspace / "unlocked-proj"
+    unlocked_proj.mkdir()
+    git(unlocked_proj, "init", "-q", "-b", "main")
+    git(unlocked_proj, "config", "user.name", "Tester")
+    git(unlocked_proj, "config", "user.email", "tester@example.com")
+    scaffold.init(unlocked_proj, auto=True)
+    write(
+        unlocked_proj,
+        ".shiftnote/config.toml",
+        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = false\n',
+    )
+    commit_all(unlocked_proj, "init unlocked")
+    assert checks_trusted_for_repo(unlocked_proj, load_config(unlocked_proj)) == (False, None)
+
+    # 3. Existing locked repo or repo with approved.json stays untrusted across `install_global` and `shiftnote check`.
+    locked_proj = workspace / "locked-proj"
+    locked_proj.mkdir()
+    git(locked_proj, "init", "-q", "-b", "main")
+    git(locked_proj, "config", "user.name", "Tester")
+    git(locked_proj, "config", "user.email", "tester@example.com")
+    scaffold.init(locked_proj, auto=True)
+    write(
+        locked_proj,
+        ".shiftnote/config.toml",
+        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = true\n',
+    )
+    commit_all(locked_proj, "init locked")
+
+    tampered_approved = workspace / "tampered-approved"
+    tampered_approved.mkdir()
+    git(tampered_approved, "init", "-q", "-b", "main")
+    git(tampered_approved, "config", "user.name", "Tester")
+    git(tampered_approved, "config", "user.email", "tester@example.com")
+    scaffold.init(tampered_approved, auto=True)
+    write(
+        tampered_approved,
+        ".shiftnote/config.toml",
+        '[[check]]\nname = "ok"\nrun = "true"\n\n[goals]\nlock = true\n',
+    )
+    approve(tampered_approved, load_config(tampered_approved), "initial", by="Tester")
+    write(
+        tampered_approved,
+        ".shiftnote/config.toml",
+        '[[check]]\nname = "ok"\nrun = "echo changed"\n\n[goals]\nlock = false\n',
+    )
+    commit_all(tampered_approved, "tamper")
+
+    install_global(["claude-code"], folders=[workspace], storage="private")
+    assert checks_trusted_for_repo(unlocked_proj, load_config(unlocked_proj)) == (True, None)
+    assert not checks_trusted_for_repo(locked_proj, load_config(locked_proj))[0]
+    assert not checks_trusted_for_repo(tampered_approved, load_config(tampered_approved))[0]
+
+    monkeypatch.chdir(tampered_approved)
+    assert cli.main(["check"]) == 0
+    assert not checks_trusted_for_repo(tampered_approved, load_config(tampered_approved))[0]

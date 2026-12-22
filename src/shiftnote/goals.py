@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import gitutil
 from .config import APPROVALS_LOG, APPROVED_PATH, CONFIG_PATH, GOALS_PATH, STATE_DIR, Config
-from .user import local_storage_mode
+from .user import config_file_hash, local_storage_mode, trust_config, trusted_config_hash
 from .util import now_iso, sha256
 
 ALWAYS_GOALS = (GOALS_PATH, CONFIG_PATH)
@@ -116,7 +116,14 @@ def checks_trusted(cfg: Config, diff: GoalDiff, *, require_approval: bool = Fals
 def checks_trusted_for_repo(
     root: Path, cfg: Config, *, require_approval: bool | None = None
 ) -> tuple[bool, GoalDiff | None]:
-    """Trust check for unattended hooks, catching unapproved edits and unapproved shared projects."""
+    """Trust check for unattended hooks, catching unapproved edits and untrusted shared configs.
+
+    - When ``[goals] lock = true`` (or ``.shiftnote/approved.json`` exists/is unreadable): enforces human
+      approval via ``approved.json``.
+    - Otherwise in ``private`` (shared) storage mode: trusts checks whose exact ``.shiftnote/config.toml``
+      digest was already recognized on this machine (via ``init``, ``install``, ``check``, or ``save``),
+      and blocks unattended execution when a config is new or modified by another environment.
+    """
     strict = (local_storage_mode() == "private") if require_approval is None else require_approval
     if cfg.lock_goals:
         diff = diff_goals(root, cfg)
@@ -124,8 +131,10 @@ def checks_trusted_for_repo(
     record, unreadable = load_approved(root)
     if record is None and not unreadable:
         if strict and cfg.checks:
-            diff = diff_goals(root, cfg)
-            return False, diff
+            current_hash = config_file_hash(root)
+            if current_hash and trusted_config_hash(root) == current_hash:
+                return True, None
+            return False, None
         return True, None
     diff = diff_goals(root, cfg)
     trusted = checks_trusted(cfg, diff, require_approval=strict)
@@ -176,4 +185,5 @@ def approve(root: Path, cfg: Config, reason: str, *, by: str) -> GoalDiff | None
     }
     with (root / APPROVALS_LOG).open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    trust_config(root)
     return diff
