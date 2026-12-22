@@ -80,10 +80,22 @@ on PyPI is older: install from GitHub instead, replacing `shiftnote` with
 shiftnote install --global --folder <folder> --lang en
 ```
 
-Repeat `--folder` for each folder the user named, and `--exclude` for each project or folder to skip. Use
-`--lang zh` for Chinese templates, and `--no-create` if the user doesn't want records created automatically.
-Running it again later adds folders and exclusions to the ones already set. To install for only some agents, name one:
-`shiftnote install --global codex`.
+Repeat `--folder` to set the watched folders, `--add-folder` to add folders without replacing existing ones, and `--exclude` for each project or folder to skip. Use `--lang zh` for Chinese templates, `--no-create` if the user doesn't want records created automatically, `--storage private` to keep raw logs and temporary state in `~/.local/state/shiftnote/` (recommended for shared host/container/VM/Cage mounts), and `--dry-run` to preview every planned change before writing. To install for only one agent, name it: `shiftnote install claude-code --global --folder <folder>`.
+
+### Isolated environments (optional: Cage, containers, VMs, remote workspaces)
+
+If the user runs one agent inside an isolated environment (such as Cage or a container) and other agents on the host over a shared git repository:
+
+1. Install shiftnote inside the isolated environment with that environment's own Python 3.11+ on PATH.
+2. Preview first without writing (uses the active `CLAUDE_CONFIG_DIR` / `CODEX_HOME` if set, never iterates other accounts):
+
+   ```sh
+   ROOT="$(git rev-parse --show-toplevel)"
+   shiftnote install claude-code --global --folder "$ROOT" --no-create --storage private --dry-run
+   ```
+
+3. After the user confirms the preview, drop `--dry-run` (or use `sh scripts/install_agent_global.sh --apply`), then verify only that target with `shiftnote doctor --agent claude-code`.
+4. To undo only that agent later while keeping shared settings and other agents intact: `shiftnote install claude-code --global --remove`.
 
 It writes:
 
@@ -204,8 +216,8 @@ Tell the user:
 
 ## Undoing it
 
-- **Global hooks:** `shiftnote install --global --remove`. It removes the shiftnote hooks from the agents' files and
-  deletes `~/.config/shiftnote/config.toml`. The `.shiftnote-backup` copies stay until you delete them.
+- **Global hooks (one agent):** `shiftnote install <agent> --global --remove`. Removes only that agent's global hooks and keeps `~/.config/shiftnote/config.toml`, other agents' hooks, `.shiftnote-backup` copies, and project records.
+- **Global hooks (all agents):** `shiftnote install --global --remove`. It removes the shiftnote hooks from all agents' files and deletes `~/.config/shiftnote/config.toml`. The `.shiftnote-backup` copies stay until you delete them.
 - **Project hooks:** delete the shiftnote entries from the project files in step 3B (the commands that contain
   `shiftnote hook`), or restore those files with git.
 - **A project's record:** delete `GOALS.md`, `HANDOFF.md`, `.shiftnote/`, and the block between

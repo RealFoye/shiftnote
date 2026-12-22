@@ -6,6 +6,21 @@ All notable changes to shiftnote are listed here. Versions follow [Semantic Vers
 
 - Pushes run CI on Ubuntu only. Even two macOS jobs were cancelled for lack of a runner, failing the run; macOS
   CI is now the `test-macos` workflow, started by hand.
+- Fixed single-agent global uninstall (`shiftnote install <agent> --global --remove`) deleting shared
+  `~/.config/shiftnote/config.toml`; removing one agent now preserves shared settings and other agents' hooks.
+- Added `--dry-run`, `--add-folder`, `--storage repo|private`, and `--env` to `shiftnote install --global`,
+  plus a preview-by-default setup helper (`scripts/install_agent_global.sh`).
+- Added `shiftnote doctor --agent <agent>` with separate reporting for config source, scope vs exclusion,
+  read/write access, handoff readability, per-environment hook receipts, and migration hints for legacy
+  `.shiftnote/local/` files when using `local_storage = "private"`.
+- Added optional per-machine private storage (`local_storage = "private"` / `SHIFTNOTE_LOCAL_STORAGE=private`)
+  so raw hook payloads, command logs, temporary session states, dedup claims, and fallback snapshot objects
+  stay outside shared mounted repositories while preserving cross-environment attribution and saved evidence.
+- Added optional runtime metadata (`os` and explicit `env_label`, never auto-guessed; legacy records show
+  `unknown`), `shiftnote review --env`, optional per-check `os` filtering, distinct `unavailable` vs `skipped`
+  vs `fail` check results, bounded stale-cache retries, atomic writes with concurrent save conflict preservation
+  under `.shiftnote/conflicts/`, read-only session stop handling, and hardened `checks_trusted` protection
+  against unapproved `config.toml` changes even if `[goals] lock` is flipped off.
 
 ## 0.3.0 (2026-12-18)
 

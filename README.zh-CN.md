@@ -94,7 +94,28 @@ shiftnote install --global --folder ~/Projects --lang zh   # 新项目用中文�
 - 每个会话都会拿到简报、记录命令、在收工时处理交接。不用每个项目单独装。
 - 在项目上层的文件夹里打开的会话（比如一个放着几个项目和你的笔记的文件夹），会拿到下面那个项目的简报，它在哪个项目里干活，就记到哪个项目里。
 
-这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。撤销：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
+这些文件夹以外的项目一律不碰，用 `--exclude 目录` 跳过的文件夹（比如克隆来的别人的仓库）也不碰：你刚从别人那里克隆的仓库，除非放进你的文件夹，全局 hook 不会去跑它的检查命令。Codex 会请你在 `/hooks` 里确认一次新 hook。可以先加 `--dry-run` 预览而不写入，用 `--add-folder 目录` 追加目录而不覆盖原范围；撤销单个助手：`shiftnote install <agent> --global --remove`（保留共用配置与其他助手），撤销全部：`shiftnote install --global --remove`。全局 hook 需要 PATH 上的 shiftnote 是 0.3.0 或更新的版本。
+
+### 在隔离环境中使用（可选：容器、虚拟机、远程工作区或 Cage）
+
+如果你在隔离的 Linux 环境（例如容器、虚拟机、远程工作区或 Cage）里运行某个助手，同时在宿主机原生运行其他助手，并通过共享 Git 项目目录交接：
+
+- 在每个环境里各自用本环境的 Python 3.11+ 安装同一版本的 shiftnote，并确保非交互 shell 的 `PATH` 能找到 `shiftnote`；只给当前环境实际运行的助手安装全局 hook。
+- 加上 `--storage private`，让原始 hook 事件、命令日志、临时会话状态和回退快照对象保存在各端私有的状态目录（`~/.local/state/shiftnote/`），避免在共享挂载目录的 `.shiftnote/local/` 中互相暴露原始日志；共享的 `HANDOFF.md`、`GOALS.md`、`.shiftnote/status.json`、`sessions/` 和已引用的 `evidence/` 仍保持同一份记录。
+- 先用 `--dry-run` 预览（或运行默认只预览的辅助脚本 `scripts/install_agent_global.sh`，确认后加 `--apply` 写入）：
+
+```bash
+# 在隔离环境的共享 Git 项目根目录执行：
+ROOT="$(git rev-parse --show-toplevel)"
+shiftnote install claude-code --global --folder "$ROOT" --no-create --storage private --dry-run
+# 确认预览无误后去掉 --dry-run（可选 --env <标签> 标记运行环境，默认不猜测）：
+shiftnote install claude-code --global --folder "$ROOT" --no-create --storage private
+shiftnote doctor --agent claude-code
+```
+
+若设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME`，安装和诊断只操作当前生效的配置文件，不会遍历其他账号，并保留已有第三方 hook 与 `.shiftnote-backup` 备份。原生与隔离环境的 Claude Code 记录仍统一归在 `claude-code` 角色下，可用 `shiftnote review --env <系统或标签>` 区分（旧记录显示 `env: unknown`）。如果某种非交互调用不触发 hook，按手动流程执行：`shiftnote brief --agent <工具> --model <模型>`、更新 `HANDOFF.md`、用 `shiftnote run -- <命令>` 记证据、结束前运行 `shiftnote save`。
+
+回退时运行 `shiftnote install <agent> --global --remove`（或用同目录的 `.shiftnote-backup` 恢复原配置文件），只撤本次新增的 hook，保留项目记录和其他助手的配置。
 
 ### 只装一个项目，参与项目的人都能用
 
@@ -145,10 +166,10 @@ git add AGENTS.md CLAUDE.md GOALS.md HANDOFF.md .shiftnote .claude/settings.json
 | `shiftnote run -- <命令>` | 运行命令，把结果记成证据，并给出证据 ID |
 | `shiftnote rerun <id>` | 重跑某条证据背后的命令，对比结果 |
 | `shiftnote save` | 保留被引用的证据，记录检查结果和本会话的归属 |
-| `shiftnote review [--agent 名称] [--model 名称] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配记录中的名称 |
+| `shiftnote review [--agent 名称] [--model 名称] [--env 环境] [--last N] [--since 日期]` | 按会话列出谁做了什么，`--agent` 和 `--model` 精确匹配名称，`--env` 按系统、标签或 `unknown` 筛选 |
 | `shiftnote install claude-code\|codex\|antigravity\|git-hook` | 在这个项目里安装 hook（`--local`：只给本机用，不提交） |
-| `shiftnote install --global --folder 目录 [--exclude 目录] [--lang zh] [--no-create]` | 在各家 agent 的用户设置里装一次 hook，对目录里的所有项目生效。`--remove` 撤销 |
-| `shiftnote doctor` | 检查设置，以及每家 agent 的 hook 在这台电脑上有没有真正触发。在项目以外运行时检查全局 hook |
+| `shiftnote install [AGENT] --global --folder 目录 [--add-folder 目录] [--exclude 目录] [--storage repo\|private] [--env 标签] [--dry-run] [--lang zh] [--no-create]` | 在用户设置里装一次全局 hook；`--remove` 撤销单个助手（保留共用配置）或全部 |
+| `shiftnote doctor [--agent 名称]` | 检查设置、配置来源、目录范围、交接可读性，以及本环境是否实际触发过 hook |
 | `shiftnote check` | 每个检查都运行一次，包括只在 `brief` 阶段运行的检查。打开目标锁定时也核对目标层，有问题时返回非零，供 CI 使用 |
 | `shiftnote approve -m "理由"` | 只给人用，配合目标锁定：签字确认目标改动。没有交互式终端时拒绝运行 |
 
@@ -188,6 +209,7 @@ shiftnote review --agent cursor --since 2026-12-01      # 同样适用于自定�
 name = "tests"
 run = "python3 -m pytest -q"
 # timeout = 300, when = ["brief", "save"]；太慢的检查用 ["save"]
+# os = ["macos", "linux"]      # 可选：限定只在指定系统运行，其他系统自动跳过
 
 [handoff]
 require_update = "on-commit"   # 或 "on-change" / "never"
@@ -211,6 +233,8 @@ folders = ["~/Projects"]       # 全局 hook 只在这些文件夹里的项目�
 create = true                  # 这里的新 git 项目，开会话时自动建记录
 exclude = []                   # 这些文件夹里不想管的项目或子文件夹
 lang = "zh"                    # 新记录用的模板："en" 或 "zh"
+# local_storage = "private"    # 可选：把原始日志和临时状态存在 ~/.local/state/shiftnote/，避免留在共享目录
+# env_label = "isolated"       # 可选：显式标记当前环境，不会根据系统自动猜测
 ```
 
 ## 目标锁定（可选）

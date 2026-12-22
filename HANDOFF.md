@@ -13,6 +13,7 @@
 ## 下一步
 
 - 在新会话里实测三件事（作者在 Codex 里先用 `/hooks` 确认一次新 hook）：在已有记录的项目的上层文件夹里开会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。另外看第一次在没有记录的桌面项目里开会话时，自动建记录是否顺利、agent 有没有告诉作者。
+- 真实跨环境自动交接待验证：目前多环境隔离存储、可预览安装、分端诊断、双接力顺序与并发冲突保护均仅在隔离临时目录与模拟 hook 事件下验证；真实共享挂载仓库的自动触发与两端升级需在用户明确授权部署后再验收。
 - 可以考虑：`shiftnote save` 把本机命令转成仓库证据之前，先扫一遍家目录路径和邮箱并提醒（这次是靠测试里的隐私检查才发现）。
 - 全局 hook 会不会和作者已有的 Orca 等 hook 互相影响，要在真实应用里看一次（测试里保留了别的工具的 hook）。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
@@ -67,6 +68,11 @@
 - 2026-12-18 项目 hook 和全局 hook 同时装时，用 `.shiftnote/local/events/` 里的标记去重（同一 agent、事件、输入，30 秒内另一种 hook 已经处理过就跳过），不删项目里的 hook。agent 决定。理由：项目 hook 是提交给协作者的；Codex 文档写明同一事件在多个文件里注册会各执行一次。
 - 2026-12-18 推送时的 CI 只跑 Ubuntu（Python 3.11–3.15）；macOS 改成手动启动的 `test-macos` 流程，发布前另在本机 macOS 上跑干净安装检查。agent 决定，起因是作者问"为什么 GitHub 老是发邮件说 failed"。理由：连续几次失败都是 GitHub 没有空闲的 macOS 机器、任务被取消，跑了的任务全部通过。先试过只留 2 个 macOS 任务，结果两个都还是被取消（run 50116044595），所以干脆不在推送时跑 macOS。
 - 2026-12-18 发布 0.3.0 并装到作者电脑上，范围 ~/Desktop、中文模板，跳过作者确认的 8 个项目（别人的仓库、工作仓库、同步到 Overleaf 的论文、两个备份）。用户拍板（"发布并安装"）。
+- 2026-12-22 兼容原生与隔离环境（容器、虚拟机、远程工作区、Cage）的开源通用设计：不增加第二套派单配置，不依赖外部调度库，保留 `claude-code`、`codex`、`antigravity` 三个统一角色名；环境标签保持可选（`--env` / `SHIFTNOTE_ENV`），绝不根据 Linux 自动猜测为 Cage，旧记录统一显示 `unknown`。用户拍板（按 v2 开源改造方案执行）。
+- 2026-12-22 新增可选的本机私有存储模式（`local_storage = "private"` / `SHIFTNOTE_LOCAL_STORAGE=private`）：把原始 hook payload、命令日志、临时会话态、去重标记和只读 `.git` 回退快照对象按仓库工作副本隔离存放到每端 `$XDG_STATE_HOME/shiftnote/repos/`，仅把非敏感的 `seen.json`（只含 HEAD 与已在共享 `HANDOFF.md` 中公开的条目摘要）留在仓库用于跨端归属协调；原有 `.shiftnote/local/` 目录绝不自动删除，只在 `doctor` 给迁移提示。agent 决定，理由：共享读写挂载下 `.gitignore` 无法阻止对端读取私有日志，同时不能因整体搬走 `local/` 而丢失归属。
+- 2026-12-22 `doctor` 改用每端私有状态目录下的极简事件回执（`$XDG_STATE_HOME/shiftnote/receipts/`）判断“本环境是否实际触发过”，并支持 `doctor --agent <name>`；单端卸载（`install <agent> --global --remove`）不再删除共用 `~/.config/shiftnote/config.toml`，仅全量 `--remove` 时删除。agent 决定，理由：共享目录里旧环境留下的 payload 会让另一端误判已接通，且单端移除不该破坏其余助手的目录范围。
+- 2026-12-22 加固 `goals.checks_trusted`：只要 `.shiftnote/approved.json` 存在或不可读，即便 `.shiftnote/config.toml` 里 `[goals] lock` 被改回 `false` 或 `config.toml` 未被纳入已签字清单，hook 也拒绝自动执行未经认可的检查命令。agent 决定，理由：防止共享目录的未审批配置修改绕过目标锁在宿主机自动执行命令。
+- 2026-12-22 跨系统检查与并发保护：新增可选检查平台过滤 `os = [...]`（非目标系统标为 `skipped`）、退出码 126/127 与执行层缺失识别为 `unavailable`（区别于 `fail`），在 `status.json` 记录来源环境与单调 `revision`；写入改用原子替换加跨挂载锁，并发保存冲突时把被覆盖快照保留到 `.shiftnote/conflicts/`，读取共享记录支持有限重试并在持续陈旧时明确提示刷新。agent 决定。
 
 ## 否决的方案
 
@@ -106,6 +112,9 @@
 - 存档时隐私检查拦下了 5 条刚被引用的证据：排查慢的原因和另一个项目时跑的命令，输出里有作者的本机路径和那个项目的文件名。已改成不引用，并删掉了 save 刚生成、还没提交的这 5 个证据文件。在公开仓库的 HANDOFF 里，不要引用在别的项目里跑的命令。
 - Claude Code 因额度用完等接口错误结束一轮时，触发的是 `StopFailure` 而不是 `Stop`，旧版在这一刻什么都不做。现在监听它；Codex 没有对应事件，靠下一个会话发现"上次正常收工后还跑过命令"。
 - 写测试时发现两处小问题，已修：`cd '/带 空格'; ...` 这种带引号的路径认不出来；同一秒里先更新交接、后跑的命令，会被当成"更新之前"的命令漏掉（时间只精确到秒，比较改成 >=）。修复后全量 [ev-1e1c54]。
+- 2026-12-22 隐私测试拦下 `doctor` 打印 `CLAUDE_CONFIG_DIR` 展开路径的问题：环境变量路径可能包含账号目录名。已改成显示 `$CLAUDE_CONFIG_DIR/settings.json` / `$CODEX_HOME/hooks.json`，不再把展开后的目录名输出到诊断结果（回归测试见 `tests/test_privacy.py`）。
+- 2026-12-22 跨端 `StopFailure` 通知在两种边界下会漏报：一是对端已有同一秒内的旧本机会话态时仅按秒级 `last_seen_at` 比较会判平；二是会话在产生提交或改 `HANDOFF.md` 前就被打断时 `write_record` 会跳过写出。已改成补充毫秒级 `started_at` 比较并把 `interrupted` 视为活跃记录（回归测试见 `tests/test_attribution.py`）。
+- 2026-12-22 当 `SessionStart` 检查耗时超过 30 秒去重窗口（`CLAIM_SECONDS`）时，串行触发的项目 hook 与全局 hook 会重复执行。已改成 `_act` 完成时刷新去重标记 mtime（回归测试见 `tests/test_hooks.py`）。
 
 ## 发现与产物
 
