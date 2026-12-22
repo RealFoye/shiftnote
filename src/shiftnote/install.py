@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
 from . import gitutil
-from .user import SCOPE_ENV, UserConfig, config_path, load_user_config, write_user_config
+from .user import (
+    SCOPE_ENV,
+    STORAGE_MODES,
+    UserConfig,
+    config_path,
+    current_runtime,
+    format_runtime,
+    load_user_config,
+    write_user_config,
+)
+from .util import write_text_atomic
 
 GIT_HOOK_MARK = "# shiftnote pre-commit hook"
 ANTIGRAVITY_KEY = "shiftnote"
@@ -161,8 +173,7 @@ def _load(path: Path, rel: str) -> dict:
 
 
 def _dump(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def _nested(root: Path, rel: str, ours: dict[str, list[dict]]) -> None:
@@ -269,15 +280,74 @@ INSTALLERS = {
 # --- global hooks: installed once in each agent's user settings ---------------------------------
 
 
+def global_file_info() -> dict[str, dict[str, object]]:
+    """Resolved user-level hook path and config source for each agent."""
+    home = Path.home()
+    default_claude = home / ".claude" / "settings.json"
+    default_codex = home / ".codex" / "hooks.json"
+    default_ag = home / ".gemini" / "config" / "hooks.json"
+    claude_env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    codex_env = os.environ.get("CODEX_HOME", "").strip()
+    return {
+        "claude-code": {
+            "path": (Path(claude_env) / "settings.json") if claude_env else default_claude,
+            "source": "CLAUDE_CONFIG_DIR" if claude_env else "default",
+            "default_path": default_claude,
+        },
+        "codex": {
+            "path": (Path(codex_env) / "hooks.json") if codex_env else default_codex,
+            "source": "CODEX_HOME" if codex_env else "default",
+            "default_path": default_codex,
+        },
+        "antigravity": {
+            "path": default_ag,
+            "source": "default",
+            "default_path": default_ag,
+        },
+    }
+
+
 def global_files() -> dict[str, Path]:
     """Where each agent reads user-level hooks (checked against their docs 2026-12-18)."""
-    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    return {
-        "claude-code": claude / "settings.json",
-        "codex": codex / "hooks.json",
-        "antigravity": Path.home() / ".gemini" / "config" / "hooks.json",
-    }
+    return {agent: info["path"] for agent, info in global_file_info().items()}  # type: ignore[misc]
+
+
+def has_global_hooks(agent: str, path: Path) -> bool:
+    if not path.is_file():
+        return False
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return any(is_global_hook(line) for line in text.splitlines() if f"hook {agent} " in line)
+
+
+def _has_other_hooks(agent: str, path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        data = _load(path, _shown(path))
+    except ValueError:
+        return False
+    if agent == "antigravity":
+        return any(k != ANTIGRAVITY_KEY for k in data)
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    return any(_without_ours(groups) for groups in hooks.values() if isinstance(groups, list))
+
+
+def non_interactive_shiftnote() -> str | None:
+    """Resolve ``shiftnote`` via POSIX ``sh -c 'command -v shiftnote'``, matching global hooks."""
+    try:
+        proc = subprocess.run(
+            ["sh", "-c", "command -v shiftnote"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+        )
+    except OSError:
+        return shutil.which("shiftnote")
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return None
 
 
 def _shown(path: Path) -> str:
@@ -318,49 +388,218 @@ def _remove_global(agent: str, path: Path) -> bool:
     return True
 
 
-def install_global(
+def _resolve_global_plan(
     agents: list[str],
     *,
     folders: list[str],
+    add_folders: list[str] = (),
     exclude: list[str] = (),
     lang: str | None = None,
     create: bool | None = None,
-) -> list[str]:
-    """Hooks for every project inside ``folders`` but not in ``exclude``, in each agent's user settings.
-
-    Folders and exclusions given again are kept; changes nothing else.
-    """
-    files = global_files()
+    storage: str | None = None,
+    env_label: str | None = None,
+) -> tuple[UserConfig | None, UserConfig, dict[str, dict[str, object]], tuple[Path, ...]]:
+    if folders and add_folders:
+        raise ValueError("use either --folder (replace folders) or --add-folder (keep existing folders), not both")
+    if storage is not None and storage not in STORAGE_MODES:
+        raise ValueError(f"--storage must be one of {', '.join(STORAGE_MODES)}")
+    info = global_file_info()
     old = load_user_config()
     if old is not None and old.problems:
         raise ValueError(f"{config_path()}: {'; '.join(old.problems)}; fix it first, nothing was changed")
-    chosen = _paths(folders) or (old.folders if old else ())
+    old_folders = old.folders if old else ()
+    if add_folders:
+        chosen = tuple(dict.fromkeys(old_folders + _paths(add_folders)))
+    elif folders:
+        chosen = tuple(dict.fromkeys(_paths(folders)))
+    else:
+        chosen = old_folders
     if not chosen:
         raise ValueError("name the folders whose projects shiftnote should follow, e.g. --folder ~/Projects")
     missing = [str(f) for f in chosen if not f.is_dir()]
     if missing:
         raise ValueError(f"not a folder: {', '.join(missing)}; nothing was changed")
     for agent in agents:  # check every file before changing any
-        _load(files[agent], _shown(files[agent]))
+        path = info[agent]["path"]
+        assert isinstance(path, Path)
+        _load(path, _shown(path))
+    replaced = tuple(f for f in old_folders if f not in chosen) if folders and old_folders else ()
+    resolved_label = env_label.strip() if isinstance(env_label, str) else (old.env_label if old else None)
+    if resolved_label == "":
+        resolved_label = None
     cfg = UserConfig(
         folders=chosen,
         exclude=tuple(dict.fromkeys((old.exclude if old else ()) + _paths(exclude))),
         create=create if create is not None else (old.create if old else True),
         lang=lang or (old.lang if old else "en"),
+        local_storage=storage or (old.local_storage if old else "repo"),
+        env_label=resolved_label,
     )
-    done = [f"wrote {_shown(write_user_config(cfg))}: shiftnote follows projects in {', '.join(map(str, chosen))}"]
+    return old, cfg, info, replaced
+
+
+def preview_global(
+    agents: list[str],
+    *,
+    folders: list[str],
+    add_folders: list[str] = (),
+    exclude: list[str] = (),
+    lang: str | None = None,
+    create: bool | None = None,
+    storage: str | None = None,
+    env_label: str | None = None,
+) -> list[str]:
+    """Preview what ``install_global`` would change, without writing any files."""
+    old, cfg, info, replaced = _resolve_global_plan(
+        agents,
+        folders=folders,
+        add_folders=add_folders,
+        exclude=exclude,
+        lang=lang,
+        create=create,
+        storage=storage,
+        env_label=env_label,
+    )
+    py_ver = ".".join(map(str, sys.version_info[:3]))
+    rt = format_runtime(current_runtime(cfg))
+    resolved_cmd = non_interactive_shiftnote()
+    untouched = [a for a in INSTALLERS if a not in agents]
+    cfg_file = config_path()
+    cfg_source = "XDG_CONFIG_HOME" if os.environ.get("XDG_CONFIG_HOME") else "default"
+
+    lines = [
+        f"preview: system={platform.system()} ({platform.machine()}), python={sys.executable} ({py_ver}), env={rt}",
+        f"preview: target agent(s): {', '.join(agents)}"
+        + (f" (leaving untouched: {', '.join(untouched)})" if untouched else ""),
+        "preview: command resolution (`sh -c 'command -v shiftnote'`): "
+        + (resolved_cmd if resolved_cmd else "NOT FOUND on PATH (global hooks will exit 0 without running)"),
+        f"preview: user config ({cfg_source}): {_shown(cfg_file)} "
+        + ("(update)" if cfg_file.is_file() else "(create)"),
+        f"preview: folders: {', '.join(map(str, old.folders)) if old and old.folders else '(none)'} "
+        f"-> {', '.join(map(str, cfg.folders))}",
+        f"preview: exclude: {', '.join(map(str, old.exclude)) if old and old.exclude else '(none)'} "
+        f"-> {', '.join(map(str, cfg.exclude)) if cfg.exclude else '(none)'}",
+        f"preview: create={cfg.create}, lang={cfg.lang}, local_storage={cfg.local_storage}, "
+        f"env_label={cfg.env_label or '(unknown)'}",
+    ]
+    if replaced:
+        lines.append(
+            "WARNING: --folder replaces existing folders and would drop: "
+            + ", ".join(map(str, replaced))
+            + " (use --add-folder to keep existing folders)"
+        )
+    for agent in agents:
+        entry = info[agent]
+        path = entry["path"]
+        default_path = entry["default_path"]
+        source = str(entry["source"])
+        assert isinstance(path, Path) and isinstance(default_path, Path)
+        already = has_global_hooks(agent, path)
+        others = _has_other_hooks(agent, path)
+        backup = path.with_name(path.name + ".shiftnote-backup")
+        action = (
+            "update existing shiftnote hooks (idempotent)"
+            if already
+            else ("merge into existing file" if path.is_file() else "create file")
+        )
+        notes = [f"source={source}"]
+        if others:
+            notes.append("preserves other hooks")
+        if path.is_file() and not backup.exists():
+            notes.append(f"backup={_shown(backup)}")
+        lines.append(f"preview: {agent}: {_shown(path)} ({action}; {', '.join(notes)})")
+        if source != "default" and path.resolve() != default_path.resolve() and has_global_hooks(agent, default_path):
+            lines.append(
+                f"WARNING: {agent}: default {_shown(default_path)} also contains shiftnote hooks; "
+                "only the active target above will be modified, check for stacked hooks"
+            )
+    if not resolved_cmd:
+        lines.append(
+            "WARNING: shiftnote is not on PATH for non-interactive shells, so global hooks will do nothing "
+            "until it is installed on PATH."
+        )
+    lines.append("dry run: no files were changed")
+    return lines
+
+
+def preview_uninstall_global(agents: list[str], *, remove_config: bool | None = None) -> list[str]:
+    """Preview what ``uninstall_global`` would remove, without changing any files."""
+    info = global_file_info()
+    drop_config = (set(agents) >= set(INSTALLERS)) if remove_config is None else remove_config
+    untouched = [a for a in INSTALLERS if a not in agents]
+    lines = [
+        f"preview: remove global hooks for: {', '.join(agents)}"
+        + (f" (leaving untouched: {', '.join(untouched)})" if untouched else ""),
+    ]
+    for agent in agents:
+        path = info[agent]["path"]
+        source = str(info[agent]["source"])
+        assert isinstance(path, Path)
+        if has_global_hooks(agent, path):
+            extra = "; preserves other hooks and backups" if _has_other_hooks(agent, path) else "; keeps backups"
+            lines.append(f"preview: {agent}: would remove shiftnote hooks from {_shown(path)} (source={source}{extra})")
+        else:
+            lines.append(f"preview: {agent}: no shiftnote global hooks in {_shown(path)} (source={source})")
+    cfg_file = config_path()
+    if cfg_file.is_file():
+        if drop_config:
+            lines.append(f"preview: would remove shared config {_shown(cfg_file)}")
+        else:
+            lines.append(f"preview: would keep shared config {_shown(cfg_file)} (single-target removal)")
+    lines.append("dry run: no files were changed")
+    return lines
+
+
+def install_global(
+    agents: list[str],
+    *,
+    folders: list[str],
+    add_folders: list[str] = (),
+    exclude: list[str] = (),
+    lang: str | None = None,
+    create: bool | None = None,
+    storage: str | None = None,
+    env_label: str | None = None,
+) -> list[str]:
+    """Hooks for every project inside ``folders`` but not in ``exclude``, in each agent's user settings.
+
+    Exclusions given again are kept; use ``add_folders`` to append to existing folders instead of replacing.
+    """
+    _old, cfg, info, replaced = _resolve_global_plan(
+        agents,
+        folders=folders,
+        add_folders=add_folders,
+        exclude=exclude,
+        lang=lang,
+        create=create,
+        storage=storage,
+        env_label=env_label,
+    )
+    done = [f"wrote {_shown(write_user_config(cfg))}: shiftnote follows projects in {', '.join(map(str, cfg.folders))}"]
+    if replaced:
+        done.append(f"note: replaced previous folder scope (dropped: {', '.join(map(str, replaced))})")
     if cfg.exclude:
         done.append(f"left alone: {', '.join(map(str, cfg.exclude))}")
+    if cfg.local_storage == "private":
+        done.append("local_storage = private: raw hook logs and temp session state stay in this machine's state dir")
+    if cfg.env_label:
+        done.append(f"env_label = {cfg.env_label}")
     if cfg.create:
         done.append("git projects there get a handoff record the first time an agent session starts in them")
     for agent in agents:
-        path = files[agent]
+        path = info[agent]["path"]
+        source = str(info[agent]["source"])
+        assert isinstance(path, Path)
         backup = _backup(path)
         _write_global(agent, path)
-        done.append(f"{agent}: wrote global hooks to {_shown(path)}" + (f" (backup: {backup})" if backup else ""))
+        src_note = f", source: {source}" if source != "default" else ""
+        done.append(
+            f"{agent}: wrote global hooks to {_shown(path)}"
+            + (f" (backup: {backup}{src_note})" if backup else (f" ({src_note.lstrip(', ')})" if src_note else ""))
+        )
     if "codex" in agents:
         done.append("codex: run /hooks in Codex once and trust the shiftnote hooks; it asks again only if they change")
-    if not shutil.which("shiftnote"):
+    if not non_interactive_shiftnote():
         done.append("WARNING: shiftnote is not on PATH, so the global hooks will do nothing. Install it with pipx "
                     "or pip --user and make sure that folder is on PATH.")  # fmt: skip
     done.append("start new agent sessions to load the hooks; sessions already open keep their old settings")
@@ -371,14 +610,23 @@ def _paths(names) -> tuple[Path, ...]:
     return tuple(Path(os.path.expanduser(n)).resolve() for n in names)
 
 
-def uninstall_global(agents: list[str]) -> list[str]:
+def uninstall_global(agents: list[str], *, remove_config: bool | None = None) -> list[str]:
+    """Remove global hooks for ``agents``.
+
+    Only deletes the shared user config file when removing all global agents (or when ``remove_config=True``),
+    so removing one agent never breaks the remaining agents' folder scope.
+    """
     files = global_files()
+    drop_config = (set(agents) >= set(INSTALLERS)) if remove_config is None else remove_config
     done = []
     for agent in agents:
         if _remove_global(agent, files[agent]):
             done.append(f"{agent}: removed the global hooks from {_shown(files[agent])}")
     path = config_path()
     if path.is_file():
-        path.unlink()
-        done.append(f"removed {_shown(path)}")
+        if drop_config:
+            path.unlink()
+            done.append(f"removed {_shown(path)}")
+        else:
+            done.append(f"kept {_shown(path)} (shared settings preserved for other agents)")
     return done or ["no global shiftnote hooks were installed"]

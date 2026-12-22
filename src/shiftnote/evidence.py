@@ -25,9 +25,10 @@ from collections import deque
 from pathlib import Path
 
 from . import gitutil, handoff
-from .config import BOOKKEEPING, COMMANDS_DIR, EVIDENCE_DIR
+from .config import BOOKKEEPING, EVIDENCE_DIR
 from .record import capture, work_changes
-from .util import load_json, now_iso, redact, tail, write_json
+from .user import current_runtime, local_dir
+from .util import load_json, now_iso, redact, tail, write_json, write_text_atomic
 
 MAX_PATCH_BYTES = 256 * 1024
 
@@ -106,7 +107,12 @@ def _base(cur: dict, root: Path, *, command: str, exit_code: int | None, output:
         "model": _model(cur),
         "session": cur.get("key"),
         "source": source,
+        "runtime": cur.get("runtime") or current_runtime(),
     }
+
+
+def _commands_dir(root: Path) -> Path:
+    return local_dir(root) / "commands"
 
 
 def record_command(
@@ -128,7 +134,7 @@ def record_command(
         rec["cwd"] = cwd.resolve().relative_to(root.resolve()).as_posix()
     if model:
         rec["model"] = model  # the model the agent reported with this very command
-    path = root / COMMANDS_DIR / f"{cur['key']}.jsonl"
+    path = _commands_dir(root) / f"{cur['key']}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -136,7 +142,7 @@ def record_command(
 
 
 def local_commands(root: Path, key: str | None = None) -> list[dict]:
-    directory = root / COMMANDS_DIR
+    directory = _commands_dir(root)
     if not directory.is_dir():
         return []
     files = [directory / f"{key}.jsonl"] if key else sorted(directory.glob("*.jsonl"))
@@ -169,8 +175,7 @@ def write_evidence(root: Path, rec: dict) -> dict:
                 root, "diff", "--binary", base, tree, "--", ".", *[f":(exclude){p}" for p in BOOKKEEPING]
             )
             if len(patch.encode()) <= MAX_PATCH_BYTES:
-                (root / EVIDENCE_DIR).mkdir(parents=True, exist_ok=True)
-                (root / EVIDENCE_DIR / f"{rec['id']}.patch").write_text(patch, encoding="utf-8")
+                write_text_atomic(root / EVIDENCE_DIR / f"{rec['id']}.patch", patch)
                 rec["patch"] = f"{EVIDENCE_DIR}/{rec['id']}.patch"
             else:
                 rec["patch_skipped"] = f"{len(patch.encode()) // 1024} KB, over the {MAX_PATCH_BYTES // 1024} KB limit"

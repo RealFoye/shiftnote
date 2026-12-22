@@ -9,6 +9,8 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+from .user import local_dir
+
 
 class GitError(RuntimeError):
     pass
@@ -19,15 +21,25 @@ class GitError(RuntimeError):
 SNAPSHOT_OBJECTS = Path(".shiftnote") / "local" / "objects"
 
 
+def _snapshot_objects_dirs(root: Path) -> list[Path]:
+    """Snapshot object directories to expose to git (current storage mode plus legacy repo local dir)."""
+    primary = local_dir(root) / "objects"
+    legacy = root / SNAPSHOT_OBJECTS
+    dirs = [primary]
+    if legacy != primary:
+        dirs.append(legacy)
+    return dirs
+
+
 def _with_snapshot_objects(cwd: Path, env: dict[str, str] | None) -> dict[str, str] | None:
     """Lets git read objects that snapshot_tree had to write outside .git."""
-    extra = Path(cwd) / SNAPSHOT_OBJECTS
-    if not extra.is_dir():
+    extras = [str(d.resolve()) for d in _snapshot_objects_dirs(Path(cwd)) if d.is_dir()]
+    if not extras:
         return env
     env = dict(os.environ if env is None else env)
     if "GIT_OBJECT_DIRECTORY" in env:
         return env
-    alternates = [str(extra.resolve()), env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")]
+    alternates = [*extras, env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")]
     env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = os.pathsep.join(a for a in alternates if a)
     return env
 
@@ -102,7 +114,7 @@ def snapshot_tree(root: Path) -> str:
             git(root, *add, env=env)
         except GitError:
             # Most likely .git is read-only here. The tree id is the same wherever its objects are written.
-            own = root / SNAPSHOT_OBJECTS
+            own = local_dir(root) / "objects"
             own.mkdir(parents=True, exist_ok=True)
             env["GIT_OBJECT_DIRECTORY"] = str(own.resolve())
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects.resolve())

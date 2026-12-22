@@ -6,13 +6,30 @@ from pathlib import Path
 
 from . import handoff
 from .evidence import all_evidence, summary
-from .session import label, list_records
+from .session import label, list_records, runtime_label
 
 ORDER = ("decisions", "rejected", "dead_ends", "findings", "proposals", "blockers", "next")
 
 
+def _matches_env(record: dict, env: str) -> bool:
+    rt = record.get("runtime")
+    if not isinstance(rt, dict):
+        return env == "unknown"
+    os_val = rt.get("os") if isinstance(rt.get("os"), str) else ""
+    env_lbl = rt.get("label") if isinstance(rt.get("label"), str) else ""
+    if env == "unknown":
+        return not os_val and not env_lbl
+    return env in (os_val, env_lbl, runtime_label(record))
+
+
 def build_review(
-    root: Path, *, agent: str | None = None, model: str | None = None, last: int | None = None, since: str | None = None
+    root: Path,
+    *,
+    agent: str | None = None,
+    model: str | None = None,
+    env: str | None = None,
+    last: int | None = None,
+    since: str | None = None,
 ) -> str:
     records = list_records(root)
     filters = []
@@ -22,6 +39,9 @@ def build_review(
     if model is not None:
         records = [r for r in records if model in (r.get("models") or [])]
         filters.append(f"model {model!r}")
+    if env is not None:
+        records = [r for r in records if _matches_env(r, env)]
+        filters.append(f"env {env!r}")
     if since:
         records = [r for r in records if str(r.get("started_at", "")) >= since]
         filters.append(f"since {since}")
@@ -45,7 +65,7 @@ def build_review(
         start = str(record.get("started_at", ""))[:16].replace("T", " ")
         end = str(record.get("last_seen_at", ""))[11:16]
         out += ["", f"## {start}–{end} · {label(record)}"]
-        meta = [f"session `{record.get('session_id') or record.get('key')}`"]
+        meta = [f"session `{record.get('session_id') or record.get('key')}`", f"env: {runtime_label(record)}"]
         checks = record.get("checks") or {}
         if checks:
             meta.append("checks at last save: " + ", ".join(f"{k} {v}" for k, v in checks.items()))

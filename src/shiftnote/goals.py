@@ -90,11 +90,34 @@ class GoalDiff:
 
 
 def checks_trusted(cfg: Config, diff: GoalDiff) -> bool:
-    """Whether check commands may run unattended (from a hook). With the goal lock on, not if the config
-    changed without approval."""
+    """Whether check commands may run unattended (from a hook).
+
+    Refuses when .shiftnote/approved.json is unreadable, or when .shiftnote/config.toml differs from an
+    existing human approval (including turning [goals] lock off or adding an unapproved config.toml).
+    """
+    if diff.unreadable_record:
+        return False
+    if diff.approved:
+        if CONFIG_PATH in diff.modified or CONFIG_PATH in diff.deleted or CONFIG_PATH in diff.unprotected:
+            return False
+        if CONFIG_PATH in diff.added:
+            return False
     if not cfg.lock_goals:
         return True
-    return CONFIG_PATH not in diff.modified and not diff.unreadable_record
+    return CONFIG_PATH not in diff.modified and CONFIG_PATH not in diff.deleted
+
+
+def checks_trusted_for_repo(root: Path, cfg: Config) -> tuple[bool, GoalDiff | None]:
+    """Trust check for unattended hooks, catching unapproved edits even if [goals] lock was flipped off."""
+    if cfg.lock_goals:
+        diff = diff_goals(root, cfg)
+        return checks_trusted(cfg, diff), diff
+    record, unreadable = load_approved(root)
+    if record is None and not unreadable:
+        return True, None
+    diff = diff_goals(root, cfg)
+    trusted = checks_trusted(cfg, diff)
+    return trusted, None if trusted else diff
 
 
 def diff_goals(root: Path, cfg: Config, *, staged: bool = False) -> GoalDiff:

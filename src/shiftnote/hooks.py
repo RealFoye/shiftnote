@@ -24,19 +24,30 @@ from pathlib import Path
 from . import gitutil
 from .agents import ADAPTERS, Adapter, HookInput, model_from_transcript
 from .brief import build_brief
-from .config import GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR, Config, is_initialized, load_config
+from .config import GOALS_PATH, HANDOFF_PATH, STATE_DIR, Config, is_initialized, load_config
 from .evidence import is_trivial, local_commands, promote_cited, record_command
-from .goals import checks_trusted, diff_goals, is_goal_path
+from .goals import checks_trusted_for_repo, is_goal_path
 from .handoff import cited, read
+from .install import global_file_info
 from .record import WorkState, base_ref, capture, changed_since, load_status, needs_save, save, work_changes
 from .scaffold import init
 from .session import SESSION_ENV, Identity, add_model, current_session, observe, save_state, start_session, write_record
-from .user import SCOPE_ENV, UserConfig, in_scope, load_user_config, prune_session_index, remember_root, session_roots
+from .user import (
+    SCOPE_ENV,
+    UserConfig,
+    in_scope,
+    load_user_config,
+    local_dir,
+    prune_session_index,
+    record_receipt,
+    remember_root,
+    session_roots,
+)
 from .util import now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
+READ_ONLY_ENV = "SHIFTNOTE_READ_ONLY"
 LIST_COMMANDS = 15
-EVENTS_DIR = f"{LOCAL_DIR}/events"
 CLAIM_SECONDS = 30  # the same event from the other scope arrives within this window
 CLAIM_KEEP_SECONDS = 3600
 
@@ -114,10 +125,20 @@ def stop_message(root: Path, cur: dict, why: str, *, optional: bool) -> str:
     return "\n".join(lines)
 
 
+def _is_read_only(inp: HookInput) -> bool:
+    return inp.read_only or os.environ.get(READ_ONLY_ENV) == "1"
+
+
 def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
     """Returns a message that makes the agent continue, or None after saving the record."""
+    if _is_read_only(inp):
+        cur["stopped_at"] = now_iso()
+        cur.pop("interrupted", None)
+        save_state(root, cur)
+        return None
     changed_handoff = observe(root, cur)
-    if cfg.lock_goals and not checks_trusted(cfg, diff_goals(root, cfg)):
+    trusted, _ = checks_trusted_for_repo(root, cfg)
+    if not trusted:
         save_state(root, cur)
         write_record(root, cur)  # don't run unapproved check commands unattended; the next brief reports it
         return None
@@ -173,11 +194,16 @@ def interrupted(root: Path, inp: HookInput, cur: dict) -> None:
 def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
     """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
     try:
-        path = root / LOCAL_DIR / "payloads" / f"{agent}-{event}.json"
+        path = local_dir(root) / "payloads" / f"{agent}-{event}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2)[:200_000], encoding="utf-8")
     except OSError:
         pass
+
+
+def _claim_path(root: Path, agent: str, event: str, payload: dict) -> Path:
+    key = sha256(json.dumps([agent, event, payload], sort_keys=True, ensure_ascii=False).encode())[-32:]
+    return local_dir(root) / "events" / key
 
 
 def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> bool:
@@ -186,8 +212,7 @@ def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> boo
     A project and a global hook both receive the identical payload, at the same moment. A repeat from the
     same scope is a new event that happens to look the same (e.g. two identical stops), so it goes through.
     """
-    key = sha256(json.dumps([agent, event, payload], sort_keys=True, ensure_ascii=False).encode())[-32:]
-    path = root / EVENTS_DIR / key
+    path = _claim_path(root, agent, event, payload)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
@@ -208,8 +233,18 @@ def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> boo
     return True
 
 
+def _touch_claim(root: Path, agent: str, event: str, payload: dict) -> None:
+    """Refresh claim mtime on completion so sequential hooks after slow checks still deduplicate."""
+    try:
+        path = _claim_path(root, agent, event, payload)
+        if path.is_file():
+            os.utime(path, None)
+    except OSError:
+        pass
+
+
 def _prune_claims(root: Path) -> None:
-    directory = root / EVENTS_DIR
+    directory = local_dir(root) / "events"
     if not directory.is_dir():
         return
     cutoff = time.time() - CLAIM_KEEP_SECONDS
@@ -219,6 +254,17 @@ def _prune_claims(root: Path) -> None:
                 path.unlink()
         except OSError:
             pass
+
+
+def _receipt_meta(agent: str, scope: str) -> tuple[str | None, str | None]:
+    if scope != "global":
+        return "project", None
+    info = global_file_info().get(agent)
+    if not info:
+        return None, None
+    path = info["path"]
+    assert isinstance(path, Path)
+    return str(info["source"]), sha256(str(path.resolve()).encode())[-12:]
 
 
 def _skip_reason(root: Path, inp: HookInput, cur: dict) -> str | None:
@@ -240,41 +286,48 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
     agent, event = inp.agent, inp.event
     if event != "pre-tool-use" and not _claim(root, agent, event, payload, scope):
         return adapter.nothing()
-    _keep_payload(root, agent, event, payload)
-    cfg = load_config(root)
-    if event == "pre-tool-use":
-        reason = guard(root, cfg, inp)
-        return adapter.deny(reason) if reason else adapter.nothing()
+    try:
+        _keep_payload(root, agent, event, payload)
+        cfg_source, cfg_hash = _receipt_meta(agent, scope)
+        record_receipt(root, agent, event, scope=scope, config_source=cfg_source, config_hash=cfg_hash)
+        cfg = load_config(root)
+        if event == "pre-tool-use":
+            reason = guard(root, cfg, inp)
+            return adapter.deny(reason) if reason else adapter.nothing()
 
-    ident = Identity(inp.agent, inp.session_id, inp.model)
-    cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
-    if not cur.get("models") and inp.transcript_path and agent == "claude-code":
-        add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
+        ident = Identity(inp.agent, inp.session_id, inp.model)
+        cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
+        if not cur.get("models") and inp.transcript_path and agent == "claude-code":
+            add_model(cur, model_from_transcript(inp.transcript_path))  # Claude Code rarely sends the model
 
-    if event == "session-start":
-        _prune_claims(root)
-        _export_session(cur)
-        skip = _skip_reason(root, inp, cur)
-        text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note)
-        cur["tree_seen"] = capture(root).tree  # what this session saw when it (re)started
-        save_state(root, cur)
-        return adapter.context(text)
-    if event in ("post-tool-use", "post-tool-use-failure"):
-        observe(root, cur)
-        if inp.tool_kind == "shell" and inp.command:
-            workdir = inp.cwd or Path.cwd()
-            inside = workdir.resolve().is_relative_to(root.resolve())
-            record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
-                           source=f"hook:{agent}", model=inp.model, cwd=workdir if inside else None)  # fmt: skip
-        save_state(root, cur)
+        if event == "session-start":
+            _prune_claims(root)
+            _export_session(cur)
+            skip = _skip_reason(root, inp, cur)
+            text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note)
+            cur["tree_seen"] = capture(root).tree  # what this session saw when it (re)started
+            save_state(root, cur)
+            return adapter.context(text)
+        if event in ("post-tool-use", "post-tool-use-failure"):
+            if not _is_read_only(inp):
+                observe(root, cur)
+            if inp.tool_kind == "shell" and inp.command:
+                workdir = inp.cwd or Path.cwd()
+                inside = workdir.resolve().is_relative_to(root.resolve())
+                record_command(root, cur, command=inp.command, exit_code=inp.exit_code, output=inp.output,
+                               source=f"hook:{agent}", model=inp.model, cwd=workdir if inside else None)  # fmt: skip
+            save_state(root, cur)
+            return adapter.nothing()
+        if event == "stop-failure" or (event == "stop" and inp.error):
+            interrupted(root, inp, cur)
+            return adapter.nothing()
+        if event == "stop":
+            message = stop(root, cfg, inp, cur)
+            return adapter.block_stop(message) if message else adapter.nothing()
         return adapter.nothing()
-    if event == "stop-failure" or (event == "stop" and inp.error):
-        interrupted(root, inp, cur)
-        return adapter.nothing()
-    if event == "stop":
-        message = stop(root, cfg, inp, cur)
-        return adapter.block_stop(message) if message else adapter.nothing()
-    return adapter.nothing()
+    finally:
+        if event != "pre-tool-use":
+            _touch_claim(root, agent, event, payload)
 
 
 def _set_up(root: Path, user: UserConfig) -> list[str]:
@@ -396,7 +449,7 @@ def handle(agent: str, event: str, payload: dict, *, scope: str = "project") -> 
     created = None
     if not is_initialized(root):
         # A global hook gives a project in the user's folders its record when a session starts there.
-        if user is None or not user.create or event != "session-start":
+        if user is None or not user.create or event != "session-start" or _is_read_only(inp):
             return adapter.nothing()
         created = _set_up(root, user)
     return _act(adapter, inp, payload, root, scope=scope, created=created)

@@ -22,9 +22,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import gitutil, handoff
-from .config import HANDOFF_PATH, LOCAL_DIR, SESSIONS_DIR
+from .config import CONFLICTS_DIR, HANDOFF_PATH, LOCAL_DIR, SESSIONS_DIR
 from .record import capture
-from .util import load_json, now_iso, sha256, write_json
+from .user import current_runtime, format_runtime, local_dir
+from .util import file_lock, load_json, now_iso, sha256, write_json
 
 AGENT_ENV = "SHIFTNOTE_AGENT"
 MODEL_ENV = "SHIFTNOTE_MODEL"
@@ -67,18 +68,22 @@ def _key(ident: Identity, started: datetime) -> str:
 # --- local session state -----------------------------------------------------------------
 
 
+def _states_dir(root: Path) -> Path:
+    return local_dir(root) / "sessions"
+
+
 def save_state(root: Path, st: dict) -> None:
     st["touched_at"] = now_iso()
-    write_json(root / STATES / f"{st['key']}.json", st)
+    write_json(_states_dir(root) / f"{st['key']}.json", st)
 
 
 def load_state(root: Path, key: str) -> dict | None:
-    return load_json(root / STATES / f"{key}.json") if re.fullmatch(r"[\w.-]+", key) else None
+    return load_json(_states_dir(root) / f"{key}.json") if re.fullmatch(r"[\w.-]+", key) else None
 
 
 def all_states(root: Path) -> list[dict]:
     """Local session states, most recently active first."""
-    directory = root / STATES
+    directory = _states_dir(root)
     states = [s for p in directory.glob("*.json") if (s := load_json(p))] if directory.is_dir() else []
     return sorted(states, key=lambda s: s.get("touched_at") or "", reverse=True)
 
@@ -113,6 +118,7 @@ def start_session(root: Path, ident: Identity) -> dict:
         "agent": ident.agent,
         "session_id": ident.session_id,
         "models": [ident.model] if ident.model else [],
+        "runtime": current_runtime(),
         "started_at": started.isoformat(timespec="milliseconds"),
         "head": state.head,
         "tree": state.tree,
@@ -244,6 +250,29 @@ def _credit(st: dict, added: dict[str, list[str]], removed: dict[str, list[str]]
     return count
 
 
+def _load_seen(root: Path) -> dict | None:
+    shared = load_json(root / SEEN)
+    if shared is not None:
+        return shared
+    return load_json(local_dir(root) / "seen.json")
+
+
+def _write_seen(root: Path, data: dict) -> None:
+    """Persist non-sensitive handoff/HEAD coordination baseline.
+
+    Contains only HEAD commit SHA and entries already shared in HANDOFF.md (no commands, payloads, or paths),
+    so keeping it in ``.shiftnote/local/seen.json`` preserves cross-environment attribution while raw logs stay
+    private. Falls back to the machine-local state dir if the repo's local dir is not writable.
+    """
+    try:
+        write_json(root / SEEN, data)
+    except OSError:
+        try:
+            write_json(local_dir(root) / "seen.json", data)
+        except OSError:
+            pass
+
+
 def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
     """Credit to this session what changed since any session last looked and can be its work.
 
@@ -254,7 +283,7 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
     entries = handoff.all_entries(text)
     digest = sha256(text.encode())
     head = gitutil.head(root)
-    seen = load_json(root / SEEN)
+    seen = _load_seen(root)
     count = 0
     if seen is not None and attribute:
         since = _window_start(st, now)
@@ -267,7 +296,7 @@ def observe(root: Path, st: dict, *, attribute: bool = True) -> int:
             fresh = int(since.timestamp())
             new = [c for c, when in _commits(root, seen.get("head"), head) if c["sha"] not in known and when >= fresh]
             st["commits"] = new + st.get("commits", [])
-    write_json(root / SEEN, {"handoff_sha256": digest, "entries": entries, "head": head})
+    _write_seen(root, {"handoff_sha256": digest, "entries": entries, "head": head})
     st["observed_at"] = now.isoformat(timespec="seconds")
     st["handoff_changes_since_save"] = st.get("handoff_changes_since_save", 0) + count
     if count:
@@ -283,36 +312,82 @@ def record_path(root: Path, key: str) -> Path:
     return root / SESSIONS_DIR / f"{key}.json"
 
 
+def _merge_commits(base: list[dict], extra: list[dict]) -> list[dict]:
+    seen = {c.get("sha") for c in base if isinstance(c, dict)}
+    merged = list(base)
+    for item in extra:
+        if isinstance(item, dict) and item.get("sha") not in seen:
+            merged.append(item)
+            seen.add(item.get("sha"))
+    return merged
+
+
+def _merge_handoff_map(base: dict[str, list[str]], extra: dict[str, list[str]]) -> dict[str, list[str]]:
+    merged: dict[str, list[str]] = {k: list(v) for k, v in base.items() if v}
+    for key, items in extra.items():
+        bucket = merged.setdefault(key, [])
+        known = {handoff.normalize(e) for e in bucket}
+        for entry in items:
+            if handoff.normalize(entry) not in known:
+                bucket.append(entry)
+                known.add(handoff.normalize(entry))
+    return {k: v for k, v in merged.items() if v}
+
+
 def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict | None:
     """Refresh the session's public record. Sessions that did nothing leave no file."""
     path = record_path(root, st["key"])
-    existing = load_json(path) or {}
-    record = {
-        "version": 1,
-        "key": st["key"],
-        "agent": st.get("agent"),
-        "session_id": st.get("session_id"),
-        "models": st.get("models", []),
-        "started_at": st.get("started_at"),
-        "last_seen_at": now_iso(),
-        "start_commit": st.get("head"),
-        "end_commit": gitutil.head(root),
-        "commits": st.get("commits", []),
-        "handoff": {"added": st.get("handoff_added") or {}, "removed": st.get("handoff_removed") or {}},
-        "checks": existing.get("checks"),
-    }
-    if st.get("interrupted"):
-        record["interrupted"] = st["interrupted"]  # cut off by an error such as a usage limit; see brief
-    if status is not None:
-        record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
-        record["saved_at"] = status.get("saved_at")
-    elif "saved_at" in existing:
-        record["saved_at"] = existing["saved_at"]
-    active = record["commits"] or record["handoff"]["added"] or record["handoff"]["removed"] or record["checks"]
-    if not (active or path.exists()):
-        return None
-    write_json(path, record)
-    return record
+    with file_lock(root / SESSIONS_DIR / f".{st['key']}.lock"):
+        existing = load_json(path) or {}
+        models = list(dict.fromkeys([*(existing.get("models") or []), *(st.get("models") or [])]))
+        commits = _merge_commits(st.get("commits") or [], existing.get("commits") or [])
+        old_handoff = existing.get("handoff") or {}
+        added = _merge_handoff_map(st.get("handoff_added") or {}, old_handoff.get("added") or {})
+        removed = _merge_handoff_map(st.get("handoff_removed") or {}, old_handoff.get("removed") or {})
+        runtime = st.get("runtime") or existing.get("runtime") or current_runtime()
+        if existing.get("runtime") and st.get("runtime") and existing["runtime"] != st["runtime"]:
+            conflict_rel = f"{CONFLICTS_DIR}/session-{st['key']}-{secrets.token_hex(4)}.json"
+            write_json(
+                root / conflict_rel,
+                {
+                    "kind": "session-conflict",
+                    "detected_at": now_iso(),
+                    "preserved_record": existing,
+                },
+            )
+        record = {
+            "version": 1,
+            "key": st["key"],
+            "agent": st.get("agent"),
+            "session_id": st.get("session_id"),
+            "models": models,
+            "runtime": runtime,
+            "started_at": st.get("started_at"),
+            "last_seen_at": now_iso(),
+            "start_commit": st.get("head"),
+            "end_commit": gitutil.head(root),
+            "commits": commits,
+            "handoff": {"added": added, "removed": removed},
+            "checks": existing.get("checks"),
+        }
+        if st.get("interrupted"):
+            record["interrupted"] = st["interrupted"]  # cut off by an error such as a usage limit; see brief
+        if status is not None:
+            record["checks"] = {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
+            record["saved_at"] = status.get("saved_at")
+        elif "saved_at" in existing:
+            record["saved_at"] = existing["saved_at"]
+        active = (
+            record["commits"]
+            or record["handoff"]["added"]
+            or record["handoff"]["removed"]
+            or record["checks"]
+            or record.get("interrupted")
+        )
+        if not (active or path.exists()):
+            return None
+        write_json(path, record)
+        return record
 
 
 def list_records(root: Path) -> list[dict]:
@@ -325,6 +400,11 @@ def list_records(root: Path) -> list[dict]:
 def label(record: dict) -> str:
     models = ", ".join(record.get("models") or []) or "model unknown"
     return f"{record.get('agent') or 'unknown'} ({models})"
+
+
+def runtime_label(record: dict) -> str:
+    """Human-readable runtime environment for a session record, or ``unknown`` for legacy records."""
+    return format_runtime(record.get("runtime"))
 
 
 def attribution(root: Path) -> dict[str, dict]:

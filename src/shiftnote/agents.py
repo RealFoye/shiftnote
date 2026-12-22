@@ -33,6 +33,7 @@ class HookInput:
     may_continue: bool = True  # False when asking the agent to continue would be wrong (e.g. user cancelled)
     source: str | None = None  # why the session started: startup, resume, clear, compact or fork
     error: str | None = None  # the turn ended on an error, e.g. a rate or usage limit (rate_limit)
+    read_only: bool = False  # read-only dispatch or plan mode: must not force repo edits to stop
 
 
 def _str(value: object) -> str | None:
@@ -233,6 +234,7 @@ class ClaudeCode(Adapter):
             transcript_path=_str(payload.get("transcript_path")),
             stop_active=bool(payload.get("stop_hook_active")),
             source=_str(payload.get("source")),
+            read_only=bool(payload.get("read_only")) or payload.get("permission_mode") == "plan",
         )
         if event == "stop-failure":  # StopFailure: the turn ended on an API error, such as a usage limit
             inp.error = _str(payload.get("error")) or "unknown"
@@ -268,6 +270,7 @@ class Codex(Adapter):
             transcript_path=_str(payload.get("transcript_path")),
             stop_active=bool(payload.get("stop_hook_active")),
             source=_str(payload.get("source")),
+            read_only=bool(payload.get("read_only")),
         )
         tool, args = payload.get("tool_name"), payload.get("tool_input") or {}
         if tool in self.edit_tools:
@@ -304,6 +307,7 @@ class Antigravity(Adapter):
             transcript_path=_str(payload.get("transcriptPath")),
             stop_active=bool(payload.get("continuationActive")),
             may_continue=reason in (None, "", "NO_TOOL_CALL") and payload.get("fullyIdle") is not False,
+            read_only=bool(payload.get("read_only")),
         )
         if event == "stop" and reason in ANTIGRAVITY_ERRORS:
             inp.error = reason.lower()  # e.g. "error" (with the message in "error"), "max_token_budget_exceeded"

@@ -13,6 +13,7 @@ APPROVALS_LOG = f"{STATE_DIR}/approvals.jsonl"
 STATUS_PATH = f"{STATE_DIR}/status.json"
 EVIDENCE_DIR = f"{STATE_DIR}/evidence"
 SESSIONS_DIR = f"{STATE_DIR}/sessions"
+CONFLICTS_DIR = f"{STATE_DIR}/conflicts"
 LOCAL_DIR = f"{STATE_DIR}/local"  # machine-local, git-ignored: the current session and raw command logs
 COMMANDS_DIR = f"{LOCAL_DIR}/commands"
 GOALS_PATH = "GOALS.md"
@@ -21,10 +22,20 @@ AGENTS_PATH = "AGENTS.md"
 
 # Records that shiftnote writes, plus the handoff itself. Changes to them are not "work" when deciding
 # whether the code moved since the last save.
-BOOKKEEPING = (STATUS_PATH, APPROVED_PATH, APPROVALS_LOG, HANDOFF_PATH, EVIDENCE_DIR, SESSIONS_DIR, LOCAL_DIR)
+BOOKKEEPING = (
+    STATUS_PATH,
+    APPROVED_PATH,
+    APPROVALS_LOG,
+    HANDOFF_PATH,
+    EVIDENCE_DIR,
+    SESSIONS_DIR,
+    CONFLICTS_DIR,
+    LOCAL_DIR,
+)
 
 UPDATE_POLICIES = ("on-commit", "on-change", "never")
 PHASES = ("brief", "save")
+PLATFORMS = ("macos", "linux", "windows")
 DEFAULT_TIMEOUT = 300
 DEFAULT_REMIND_TURNS = 10
 
@@ -39,6 +50,7 @@ class Check:
     run: str
     timeout: int = DEFAULT_TIMEOUT
     when: tuple[str, ...] = PHASES
+    os: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,7 +100,10 @@ def parse_config(text: str) -> Config:
         when = item.get("when", list(PHASES))
         if not isinstance(when, list) or not when or any(w not in PHASES for w in when):
             raise ConfigError(f"{where} ({name}): when must be a non-empty list drawn from {list(PHASES)}")
-        checks.append(Check(name=name, run=run, timeout=timeout, when=tuple(when)))
+        platforms = item.get("os", [])
+        if not isinstance(platforms, list) or any(p not in PLATFORMS for p in platforms):
+            raise ConfigError(f"{where} ({name}): os must be a list drawn from {list(PLATFORMS)}")
+        checks.append(Check(name=name, run=run, timeout=timeout, when=tuple(when), os=tuple(platforms)))
 
     protect_table = raw.get("protect", {})
     files = protect_table.get("files", []) if isinstance(protect_table, dict) else None

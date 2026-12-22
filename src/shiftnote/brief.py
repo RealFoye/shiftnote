@@ -9,9 +9,18 @@ from . import gitutil, handoff
 from .checks import CheckResult, run_check
 from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, Check, Config
 from .evidence import load_evidence, local_commands, summary
-from .goals import GoalDiff, checks_trusted, diff_goals
-from .record import base_ref, capture, changed_since, load_status, uncommitted_changes, work_changes
+from .goals import GoalDiff, checks_trusted_for_repo
+from .record import (
+    base_ref,
+    capture,
+    changed_since,
+    list_conflicts,
+    read_fresh_state,
+    uncommitted_changes,
+    work_changes,
+)
 from .session import all_states, attribution, label, list_records
+from .user import format_runtime
 
 GOALS_MAX_LINES = 60
 SECTION_MAX_LINES = 40
@@ -52,22 +61,33 @@ class CheckRow:
     @property
     def alarming(self) -> bool:
         if self.now is not None:
-            return not self.now.passed
-        return bool(self.saved and self.saved.get("status") in {"fail", "timeout", "error"})
+            return not self.now.ok
+        return bool(self.saved and self.saved.get("status") in {"fail", "unavailable", "timeout", "error"})
 
     def describe(self, code_changed: bool | None) -> str:
         before = self.saved.get("status") if self.saved else None
+        saved_rt = format_runtime(self.saved.get("runtime")) if self.saved and self.saved.get("runtime") else None
+        now_rt = format_runtime(self.now.runtime) if self.now and self.now.runtime else None
+        saved_where = f" on {saved_rt}" if saved_rt and saved_rt != "unknown" else ""
+        diff_env = f" [last save: {saved_rt}, now: {now_rt}]" if saved_rt and now_rt and saved_rt != now_rt else ""
         now = self.now.describe() if self.now else None
+        reason = self.now.reason if self.now else ""
         return {
             "confirmed": "confirmed: passed at last save and passes now",
             "contradicted": "CONTRADICTED: passed at last save, fails now on the same code "
-            "(the save was wrong, the check is flaky, or this environment differs)",
-            "regressed": "REGRESSED: passed at last save, fails now" + ("; code changed since" if code_changed else ""),
-            "fixed": f"fixed since last save: was {before}, passes now",
-            "still-failing": f"still failing: {before} at last save, {now} now",
+            "(the save was wrong, the check is flaky, or this environment differs)" + diff_env,
+            "regressed": "REGRESSED: passed at last save, fails now"
+            + ("; code changed since" if code_changed else "")
+            + diff_env,
+            "fixed": f"fixed since last save: was {before}{saved_where}, passes now",
+            "still-failing": f"still failing: {before}{saved_where} at last save, {now} now",
             "new-pass": "passes now (no earlier record to compare)",
             "new-fail": f"{now} now (no earlier record to compare)",
-            "not-rerun": f"not re-run here; last save: {before or 'no record'}",
+            "skipped": f"not run here ({reason or 'not configured for this OS'}); "
+            f"last save: {before or 'no record'}{saved_where}",
+            "unavailable": f"UNAVAILABLE in this environment ({reason or 'command/dependency missing'}); "
+            f"last save: {before or 'no record'}{saved_where}",
+            "not-rerun": f"not re-run here; last save: {before or 'no record'}{saved_where}",
         }[self.verdict]
 
 
@@ -75,6 +95,10 @@ def compare(check: Check, saved: dict | None, now: CheckResult | None, code_chan
     before = saved.get("status") if saved else None
     if now is None:
         return "not-rerun"
+    if now.status == "skipped":
+        return "skipped"
+    if now.status == "unavailable":
+        return "unavailable"
     if before is None:
         return "new-pass" if now.passed else "new-fail"
     if before == "pass":
@@ -142,8 +166,18 @@ def _cut_off(root: Path, session: dict | None, text: str) -> tuple[list[str], li
     """
     current = (session or {}).get("key")
     last = next((s for s in all_states(root) if s.get("key") != current), None)
-    if last is None:
-        record = next((r for r in list_records(root) if r.get("key") != current), None)
+    record = next((r for r in list_records(root) if r.get("key") != current), None)
+    record_when = str((record or {}).get("last_seen_at") or (record or {}).get("started_at") or "")
+    local_when = str((last or {}).get("touched_at") or (last or {}).get("started_at") or "")
+    record_started = str((record or {}).get("started_at") or "")
+    local_started = str((last or {}).get("started_at") or "")
+    newer_public = (
+        record is not None
+        and last is not None
+        and record.get("key") != last.get("key")
+        and (record_when > local_when or (record_when >= local_when and record_started > local_started))
+    )
+    if last is None or newer_public:
         cut = (record or {}).get("interrupted")
         if not cut:
             return [], []
@@ -185,14 +219,24 @@ def build_brief(
     skipped: str | None = None,
     created: list[str] | None = None,
     note: str | None = None,
+    expected_revision: int | None = None,
+    expected_marker: str | None = None,
+    retries: int = 3,
+    retry_delay: float = 0.05,
 ) -> str:
     """The brief. ``skipped``: why checks were not re-run. ``created``: what a global hook just set up here.
     ``note``: a line about where the session runs, e.g. above the project."""
     state = capture(root)
-    goal_diff = diff_goals(root, cfg) if cfg.lock_goals else None
-    untrusted = goal_diff is not None and not checks_trusted(cfg, goal_diff)
+    trusted, goal_diff = checks_trusted_for_repo(root, cfg)
+    untrusted = not trusted
     run = run and not untrusted
-    status = load_status(root)
+    status, text, stale_warning = read_fresh_state(
+        root,
+        expected_revision=expected_revision,
+        expected_marker=expected_marker,
+        retries=retries,
+        delay=retry_delay,
+    )
     since = changed_since(root, status, state)
     code_changed = None if since is None else bool(since)
 
@@ -206,6 +250,14 @@ def build_brief(
         rows.append(CheckRow(check, saved, now, compare(check, saved, now, code_changed)))
 
     attention = _goal_attention(goal_diff, root) if goal_diff else []
+    if stale_warning:
+        attention.append(stale_warning)
+    conflicts = list_conflicts(root)
+    if conflicts:
+        attention.append(
+            f"Concurrent save conflict(s) preserved under .shiftnote/conflicts/ ({len(conflicts)} file(s)). "
+            "Review both sides before removing them."
+        )
     if created:
         made = [line.removeprefix("created ").removeprefix("updated ") for line in created
                 if line.startswith(("created", "updated"))]  # fmt: skip
@@ -252,7 +304,6 @@ def build_brief(
         changes_section.append(f"- Uncommitted changes: {_names(uncommitted)}")
 
     # The handoff, with who wrote each entry and what backs it.
-    text = handoff.read(root)
     sections = handoff.parse_sections(text)
     authors = attribution(root)
     pool = {c.get("id"): c for c in local_commands(root)}
@@ -319,7 +370,12 @@ def build_brief(
     else:
         out.append("(no GOALS.md)")
 
-    saved_at = f"{_short(commit)} at {status.get('saved_at')}" if status else "none"
+    if status:
+        rt_note = f" on {format_runtime(status.get('runtime'))}" if status.get("runtime") else ""
+        rev_note = f" (rev {status['revision']})" if status.get("revision") else ""
+        saved_at = f"{_short(commit)} at {status.get('saved_at')}{rt_note}{rev_note}"
+    else:
+        saved_at = "none"
     out += ["", f"## Checks (last save: {saved_at})"]
     if skipped and rows:
         out.append(f"Not re-run: {skipped}.")
@@ -327,7 +383,7 @@ def build_brief(
         out.append("(no checks defined in .shiftnote/config.toml)")
     for row in rows:
         out.append(f"- `{row.check.name}`: {row.describe(code_changed)}")
-        if row.now and not row.now.passed and row.now.output_tail:
+        if row.now and not row.now.ok and row.now.output_tail:
             out += ["  ```", *[f"  {line}" for line in row.now.output_tail.splitlines()], "  ```"]
 
     if changes_section:

@@ -16,11 +16,19 @@ from .config import APPROVALS_LOG, APPROVED_PATH, ConfigError, is_initialized, l
 from .doctor import diagnose, render
 from .evidence import load_evidence, promote_cited, run_and_record, summary
 from .goals import GoalDiff, approve, diff_goals
-from .install import INSTALLERS, install_git_hook, install_global, uninstall_global
+from .install import (
+    INSTALLERS,
+    install_git_hook,
+    install_global,
+    preview_global,
+    preview_uninstall_global,
+    uninstall_global,
+)
 from .record import WorkState, changed_since, needs_save, save
 from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
+from .user import STORAGE_MODES
 
 NOT_A_TTY = (
     "shiftnote approve must be run by a human in an interactive terminal.\n"
@@ -63,6 +71,10 @@ def _parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("brief", help="start a session: verify the record and print what the agent needs to know")
     p.add_argument("--no-run", action="store_true", help="don't re-run checks")
+    p.add_argument("--expect-revision", type=_positive_count, metavar="N",
+                   help="warn if status.json has not reached save revision N after bounded retries")  # fmt: skip
+    p.add_argument("--expect-marker", metavar="TEXT",
+                   help="warn if TEXT is not yet visible in HANDOFF.md after bounded retries")  # fmt: skip
     _who(p)
 
     p = sub.add_parser("run", help="run a command and record its result as evidence")
@@ -82,11 +94,13 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("review", help="who did what, session by session, for a human reviewer")
     p.add_argument("--agent", help="only sessions matching this agent name exactly (e.g. codex)")
     p.add_argument("--model", help="only sessions matching this model name exactly (e.g. gpt-5.2)")
+    p.add_argument("--env", help="only sessions matching this runtime OS or label (e.g. linux, or 'unknown')")
     p.add_argument("--last", type=_positive_count, metavar="N", help="only the latest N sessions (N > 0)")
     p.add_argument("--since", type=_review_date, metavar="YYYY-MM-DD", help="sessions started on or after this date")
 
-    sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire (outside a "
-                   "project: the global hooks only)")  # fmt: skip
+    p = sub.add_parser("doctor", help="check the setup and whether each agent's hooks actually fire (outside a "
+                       "project: the global hooks only)")  # fmt: skip
+    p.add_argument("--agent", choices=sorted(ADAPTERS), help="check only this agent (default: all three)")
 
     p = sub.add_parser("approve", help="(humans only) approve the current goal layer")
     p.add_argument("-m", "--message", help="why the goals changed")
@@ -107,14 +121,28 @@ def _parser() -> argparse.ArgumentParser:
                         ".claude/settings.local.json)")  # fmt: skip
     p.add_argument("--global", dest="global_", action="store_true",
                    help="install once in each agent's user settings; acts on projects inside --folder")  # fmt: skip
-    p.add_argument("--folder", action="append", default=[], metavar="DIR",
-                   help="with --global: follow projects inside this folder (repeatable; default: as set)")  # fmt: skip
+    p.add_argument(
+        "--folder",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="with --global: replace watched folders with these (repeatable; default: keep existing)",
+    )
+    p.add_argument("--add-folder", action="append", default=[], metavar="DIR",
+                   help="with --global: add a folder to the existing watched folders (repeatable)")  # fmt: skip
     p.add_argument("--exclude", action="append", default=[], metavar="DIR",
                    help="with --global: leave projects inside this folder alone (repeatable)")  # fmt: skip
     p.add_argument("--lang", choices=["en", "zh"], help="with --global: language of new records' templates")
     p.add_argument("--no-create", action="store_true",
                    help="with --global: don't create records in new projects, only follow existing ones")  # fmt: skip
-    p.add_argument("--remove", action="store_true", help="with --global: remove the global hooks and settings")
+    p.add_argument("--storage", choices=STORAGE_MODES,
+                   help="with --global: where raw hook logs/state live: repo (default) or private")  # fmt: skip
+    p.add_argument("--env", dest="env_label", metavar="LABEL",
+                   help="with --global: optional environment label to record on new sessions")  # fmt: skip
+    p.add_argument("--dry-run", action="store_true",
+                   help="with --global: preview what would change without writing any files")  # fmt: skip
+    p.add_argument("--remove", action="store_true",
+                   help="with --global: remove the global hooks (all agents: also removes shared config)")  # fmt: skip
 
     p = sub.add_parser("hook", help="entry point for agent hooks (reads the hook payload on stdin)")
     p.add_argument("agent", choices=sorted(ADAPTERS))
@@ -186,7 +214,7 @@ def cmd_check(root: Path, *, goals_only: bool, staged: bool) -> int:
     if not (goals_only or staged):
         for result in run_checks(root, cfg):
             print(f"  {result.name}: {result.describe()} ({result.duration}s)")
-            if not result.passed:
+            if not result.ok:
                 problems += 1
     return 1 if problems else 0
 
@@ -278,6 +306,9 @@ def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
         print(f"shiftnote: saved at {where}" + (" (with uncommitted changes)" if status["dirty"] else ""))
         for r in results:
             print(f"  {r.name}: {r.describe()} ({r.duration}s)")
+        conflict = status.get("conflict")
+        if isinstance(conflict, dict) and conflict.get("preserved"):
+            print(f"shiftnote: WARNING: concurrent save detected; previous status preserved at {conflict['preserved']}")
     else:
         print("shiftnote: code unchanged since the last save; checks not re-run.")
     if promoted:
@@ -298,12 +329,34 @@ def cmd_install_global(args: argparse.Namespace) -> int:
         print("shiftnote: --global installs agent hooks only (not git-hook or --local)", file=sys.stderr)
         return 2
     agents = [args.target] if args.target else list(INSTALLERS)
+    remove_config = args.target is None
     try:
-        if args.remove:
-            lines = uninstall_global(agents)
+        if args.remove and args.dry_run:
+            lines = preview_uninstall_global(agents, remove_config=remove_config)
+        elif args.remove:
+            lines = uninstall_global(agents, remove_config=remove_config)
+        elif args.dry_run:
+            lines = preview_global(
+                agents,
+                folders=args.folder,
+                add_folders=args.add_folder,
+                exclude=args.exclude,
+                lang=args.lang,
+                create=False if args.no_create else None,
+                storage=args.storage,
+                env_label=args.env_label,
+            )
         else:
-            lines = install_global(agents, folders=args.folder, exclude=args.exclude, lang=args.lang,
-                                   create=False if args.no_create else None)  # fmt: skip
+            lines = install_global(
+                agents,
+                folders=args.folder,
+                add_folders=args.add_folder,
+                exclude=args.exclude,
+                lang=args.lang,
+                create=False if args.no_create else None,
+                storage=args.storage,
+                env_label=args.env_label,
+            )
     except (ValueError, OSError) as exc:
         print(f"shiftnote: {exc}", file=sys.stderr)
         return 2
@@ -318,17 +371,33 @@ def main(argv: list[str] | None = None) -> int:
         return hooks.main(args.agent, args.event)
     if args.command == "install" and args.global_:
         return cmd_install_global(args)
-    if args.command == "install" and (args.folder or args.exclude or args.lang or args.no_create or args.remove):
-        print("shiftnote: --folder, --exclude, --lang, --no-create and --remove go with --global", file=sys.stderr)
-        return 2
-    if args.command == "install" and not args.target:
-        print("shiftnote: name what to install (claude-code, codex, antigravity, git-hook), or use --global",
-              file=sys.stderr)  # fmt: skip
-        return 2
+    if args.command == "install":
+        global_only = (
+            args.folder
+            or args.add_folder
+            or args.exclude
+            or args.lang
+            or args.no_create
+            or args.storage
+            or args.env_label
+            or args.dry_run
+            or args.remove
+        )
+        if global_only:
+            print(
+                "shiftnote: --folder, --add-folder, --exclude, --lang, --no-create, --storage, --env, --dry-run and "
+                "--remove go with --global",
+                file=sys.stderr,
+            )
+            return 2
+        if not args.target:
+            print("shiftnote: name what to install (claude-code, codex, antigravity, git-hook), or use --global",
+                  file=sys.stderr)  # fmt: skip
+            return 2
 
     root = gitutil.find_root(Path.cwd())
     if root is None and args.command == "doctor":
-        text, code = render(diagnose(None))
+        text, code = render(diagnose(None, agent=args.agent))
         sys.stdout.write(text)
         return code
     if root is None:
@@ -347,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not is_initialized(root):
         if args.command == "doctor":
-            text, code = render(diagnose(root, initialized=False))
+            text, code = render(diagnose(root, initialized=False, agent=args.agent))
             sys.stdout.write(text)
             return code
         print("shiftnote: this repository is not set up yet (run `shiftnote init`).", file=sys.stderr)
@@ -355,18 +424,29 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "doctor":
-            text, code = render(diagnose(root))
+            text, code = render(diagnose(root, agent=args.agent))
             sys.stdout.write(text)
             return code
         if args.command == "review":
-            sys.stdout.write(build_review(root, agent=args.agent, model=args.model, last=args.last, since=args.since))
+            sys.stdout.write(
+                build_review(root, agent=args.agent, model=args.model, env=args.env, last=args.last, since=args.since)
+            )
             return 0
         ident = identity_from_env(getattr(args, "agent", None), getattr(args, "model", None))
         if args.command == "brief":
             cur = current_session(root, ident)
             observe(root, cur)
             save_state(root, cur)
-            sys.stdout.write(build_brief(root, load_config(root), run=not args.no_run, session=cur))
+            sys.stdout.write(
+                build_brief(
+                    root,
+                    load_config(root),
+                    run=not args.no_run,
+                    session=cur,
+                    expected_revision=args.expect_revision,
+                    expected_marker=args.expect_marker,
+                )
+            )
             return 0
         if args.command == "run":
             return cmd_run(root, args.cmd, ident)
