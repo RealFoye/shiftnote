@@ -43,7 +43,7 @@ from .user import (
     repo_state_dir,
     session_roots,
 )
-from .util import LockError, ensure_utf8_stdio, now_iso, sha256
+from .util import LockError, ensure_utf8_stdio, is_interactive_tty, now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 READ_ONLY_ENV = "SHIFTNOTE_READ_ONLY"
@@ -522,7 +522,7 @@ def run_hook(agent: str, event: str, stdin_text: str, *, scope: str = "project")
 
 def main(agent: str, event: str, *, scope: str | None = None) -> int:
     ensure_utf8_stdio()
-    stdin_text = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    stdin_text = "" if sys.stdin is None or is_interactive_tty(sys.stdin) else sys.stdin.read()
     resolved_scope = scope or ("global" if os.environ.get(SCOPE_ENV) == "global" else "project")
     try:
         out = run_hook(agent, event, stdin_text, scope=resolved_scope)

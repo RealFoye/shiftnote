@@ -126,7 +126,11 @@ def read_fresh_state(
             raw_handoff = handoff_file.read_bytes() if handoff_file.is_file() else None
         except OSError:
             raw_handoff = None
-        handoff_text = raw_handoff.decode("utf-8", errors="replace") if raw_handoff is not None else ""
+        handoff_text = (
+            raw_handoff.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            if raw_handoff is not None
+            else ""
+        )
         handoff_digest = sha256(raw_handoff) if raw_handoff is not None else None
 
         stale_reasons: list[str] = []

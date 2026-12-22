@@ -31,7 +31,7 @@ from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
 from .user import STORAGE_MODES, trust_config
-from .util import LockError, ensure_utf8_stdio
+from .util import LockError, ensure_utf8_stdio, is_interactive_tty
 
 NOT_A_TTY = (
     "shiftnote approve must be run by a human in an interactive terminal.\n"
@@ -171,7 +171,7 @@ def _print_goal_diff(diff: GoalDiff) -> None:
 
 
 def cmd_approve(root: Path, message: str | None) -> int:
-    if not sys.stdin.isatty():
+    if not is_interactive_tty(sys.stdin):
         print(NOT_A_TTY, file=sys.stderr)
         return 2
     cfg = load_config(root)

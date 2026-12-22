@@ -11,7 +11,7 @@ import os
 import subprocess
 from datetime import UTC, datetime, timedelta
 
-from conftest import append_handoff, commit_all, git, write
+from conftest import append_handoff, commit_all, git, set_home, write
 
 from shiftnote.session import Identity, observe, start_session
 
@@ -132,7 +132,7 @@ def test_cross_environment_private_storage_keeps_attribution_and_cutoff(repo, tm
     monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
 
     # Host runs codex, cites evidence, commits, and stops.
-    monkeypatch.setenv("HOME", str(home_host))
+    set_home(monkeypatch, home_host)
     monkeypatch.setenv("SHIFTNOTE_ENV", "host-env")
     handle("codex", "session-start", {"cwd": str(repo), "session_id": "cx-1", "model": "gpt-5.2-codex"})
     handle(
@@ -156,7 +156,7 @@ def test_cross_environment_private_storage_keeps_attribution_and_cutoff(repo, tm
     assert load_evidence(repo, eid) is not None
 
     # Isolated environment cannot see host raw command logs, yet verifies saved evidence and keeps own credit.
-    monkeypatch.setenv("HOME", str(home_iso))
+    set_home(monkeypatch, home_iso)
     monkeypatch.setenv("SHIFTNOTE_ENV", "isolated-env")
     assert local_commands(repo) == []
     brief = build_brief(repo, load_config(repo))
@@ -175,7 +175,7 @@ def test_cross_environment_private_storage_keeps_attribution_and_cutoff(repo, tm
     handle("claude-code", "stop-failure", {"cwd": str(repo), "session_id": "cc-iso-1", "error": "rate_limit"})
 
     # Back on host (which already has an older local state): brief must still report the newer isolated cut-off.
-    monkeypatch.setenv("HOME", str(home_host))
+    set_home(monkeypatch, home_host)
     monkeypatch.setenv("SHIFTNOTE_ENV", "host-env")
     next_brief = build_brief(repo, load_config(repo))
     assert "was cut off (rate_limit)" in next_brief

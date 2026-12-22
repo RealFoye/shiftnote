@@ -65,6 +65,31 @@ def ensure_utf8_stdio() -> None:
                 pass
 
 
+def is_interactive_tty(stream: object | None) -> bool:
+    """True only when ``stream`` is attached to a real interactive terminal (not Windows NUL / DEVNULL)."""
+    if stream is None:
+        return False
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty) or not isatty():
+        return False
+    if os.name == "nt":
+        try:
+            fileno = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            return True  # e.g. a mocked stream in unit tests
+        try:
+            import ctypes
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(fileno)
+            mode = ctypes.c_uint32()
+            if ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)) == 0:
+                return False
+        except (OSError, ValueError, AttributeError):
+            return False
+    return True
+
+
 def load_json(path: Path) -> dict | None:
     if not path.is_file():
         return None

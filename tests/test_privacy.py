@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import set_home
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "check_privacy.py"
@@ -161,7 +162,7 @@ def test_private_storage_keeps_fake_secrets_out_of_shared_repo_and_doctor(repo, 
 
     home = tmp_path / "isolated-home"
     home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
+    set_home(monkeypatch, home)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude-accounts" / fake_acct))
     install_global(["claude-code"], folders=[str(repo)], create=False, storage="private", env_label="isolated")
 

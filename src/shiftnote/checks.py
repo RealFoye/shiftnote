@@ -71,8 +71,15 @@ def _kill(proc: subprocess.Popen[bytes], posix: bool) -> None:
         if posix:
             os.killpg(proc.pid, signal.SIGKILL)
         else:
+            # On Windows, proc.kill() terminates only cmd.exe and leaves grandchild processes holding stdout open.
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
             proc.kill()
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError, OSError):
         pass
 
 

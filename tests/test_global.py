@@ -531,7 +531,7 @@ def test_dual_environment_coexistence_and_independent_lifecycle(tmp_path, monkey
     home_iso.mkdir()
 
     # Environment 1: native Claude Code.
-    monkeypatch.setenv("HOME", str(home_native))
+    set_home(monkeypatch, home_native)
     assert cli.main(["install", "claude-code", "--global", "--folder", str(shared), "--env", "native"]) == 0
     capsys.readouterr()
     claude(shared, "session-start", scope="global", session_id="nat-1", model="claude-opus-5-5")
@@ -541,7 +541,7 @@ def test_dual_environment_coexistence_and_independent_lifecycle(tmp_path, monkey
     assert claude(shared, "stop", scope="global", session_id="nat-1", model="claude-opus-5-5") is None
 
     # Environment 2: isolated Claude Code with CLAUDE_CONFIG_DIR + private storage.
-    monkeypatch.setenv("HOME", str(home_iso))
+    set_home(monkeypatch, home_iso)
     iso_cfg = home_iso / "acct-a"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(iso_cfg))
     assert (
@@ -571,7 +571,7 @@ def test_dual_environment_coexistence_and_independent_lifecycle(tmp_path, monkey
     # Removing Environment 2 does not affect Environment 1.
     assert cli.main(["install", "claude-code", "--global", "--remove"]) == 0
     monkeypatch.delenv("CLAUDE_CONFIG_DIR")
-    monkeypatch.setenv("HOME", str(home_native))
+    set_home(monkeypatch, home_native)
     assert "shiftnote hook claude-code" in global_files()["claude-code"].read_text()
 
     # Both sessions appear under the single claude-code role and filter cleanly by --env.

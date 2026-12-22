@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -43,11 +44,16 @@ def sleep_cmd(seconds: float) -> str:
 
 
 def minimal_path(extra: Path | None = None) -> str:
-    """A minimal PATH without any real shiftnote installed, usable on both POSIX and Windows."""
+    """A minimal PATH with git available but without any real shiftnote installed, on POSIX and Windows."""
     parts: list[str] = [str(extra)] if extra is not None else []
     if os.name == "nt":
         sysroot = os.environ.get("SystemRoot") or r"C:\Windows"
         parts.append(str(Path(sysroot) / "System32"))
+        git_bin = shutil.which("git")
+        if git_bin:
+            git_dir = str(Path(git_bin).parent)
+            if git_dir not in parts:
+                parts.append(git_dir)
         return os.pathsep.join(parts)
     parts.extend(["/usr/bin", "/bin"])
     return os.pathsep.join(parts)
