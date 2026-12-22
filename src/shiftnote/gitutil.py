@@ -132,6 +132,29 @@ def changed_files(root: Path, a: str, b: str, exclude: Iterable[str] = ()) -> li
     return [p for p in out.split("\0") if p]
 
 
+def uncommitted_paths(root: Path, exclude: Iterable[str] = ()) -> list[str]:
+    """Changed or untracked paths without writing git objects or optional locks (pure read-only)."""
+    proc = _run(root, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    if proc.returncode != 0:
+        return []
+    excl = tuple(p.rstrip("/") for p in exclude)
+    tokens = proc.stdout.decode(errors="replace").split("\0")
+    paths: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        entry = tokens[idx]
+        idx += 1
+        if len(entry) < 4:
+            continue
+        code, path = entry[:2], entry[3:]
+        if "R" in code or "C" in code:
+            idx += 1  # skip the source path of a rename/copy entry in porcelain -z
+        if any(path == p or path.startswith(p + "/") for p in excl):
+            continue
+        paths.append(path)
+    return sorted(set(paths))
+
+
 def shortstat(root: Path, a: str, b: str, exclude: Iterable[str] = ()) -> str:
     return git(root, "diff", "--shortstat", a, b, "--", ".", *_excludes(exclude)).strip()
 

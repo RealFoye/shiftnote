@@ -215,6 +215,7 @@ def build_brief(
     cfg: Config,
     *,
     run: bool = True,
+    read_only: bool = False,
     session: dict | None = None,
     skipped: str | None = None,
     created: list[str] | None = None,
@@ -225,8 +226,14 @@ def build_brief(
     retry_delay: float = 0.05,
 ) -> str:
     """The brief. ``skipped``: why checks were not re-run. ``created``: what a global hook just set up here.
-    ``note``: a line about where the session runs, e.g. above the project."""
-    state = capture(root)
+    ``note``: a line about where the session runs, e.g. above the project. ``read_only`` avoids writing git
+    objects or running any check commands."""
+    if read_only:
+        run = False
+        skipped = skipped or "this session is read-only"
+    head = gitutil.head(root) if read_only else None
+    state = None if read_only else capture(root)
+    current_head = head if read_only else state.head
     trusted, goal_diff = checks_trusted_for_repo(root, cfg)
     untrusted = not trusted
     run = run and not untrusted
@@ -237,8 +244,19 @@ def build_brief(
         retries=retries,
         delay=retry_delay,
     )
-    since = changed_since(root, status, state)
-    code_changed = None if since is None else bool(since)
+    uncommitted = (
+        gitutil.uncommitted_paths(root, exclude=BOOKKEEPING) if read_only else uncommitted_changes(root, state)
+    )
+    if read_only:
+        if status is None or status.get("dirty"):
+            code_changed: bool | None = None
+        elif status.get("commit") and current_head and gitutil.has_object(root, status["commit"]):
+            code_changed = bool(work_changes(root, status["commit"], current_head)) or bool(uncommitted)
+        else:
+            code_changed = None
+    else:
+        since = changed_since(root, status, state)
+        code_changed = None if since is None else bool(since)
 
     saved_checks = (status or {}).get("checks") or {}
     rows: list[CheckRow] = []
@@ -266,11 +284,17 @@ def build_brief(
             "user: GOALS.md is theirs to fill in, and the check in .shiftnote/config.toml was guessed. Commit "
             "these files with your next commit."
         )
-    if untrusted:
-        attention.append(
-            f"Checks were not run: {CONFIG_PATH} changed without human approval, so its commands are "
-            "not trusted to run automatically."
-        )
+    if untrusted and not read_only:
+        if goal_diff is not None and not goal_diff.approved and not goal_diff.unreadable_record:
+            attention.append(
+                f"Checks were not run: {CONFIG_PATH} has not been approved by a human yet "
+                "(run `shiftnote approve` in a terminal before automatic checks run here)."
+            )
+        else:
+            attention.append(
+                f"Checks were not run: {CONFIG_PATH} changed without human approval, so its commands are "
+                "not trusted to run automatically."
+            )
     commit = (status or {}).get("commit")
     committed: list[str] = []
     changes_section: list[str] = []
@@ -281,14 +305,14 @@ def build_brief(
             f"The last save refers to commit {_short(commit)}, which is not in this clone's history "
             "(rebased, or not fetched), so results cannot be tied to code."
         )
-    elif commit and state.head:
+    elif commit and current_head:
         # Against the code the last save ran on: committing exactly what was saved is not unsaved work.
-        committed = work_changes(root, base_ref(root, status) or commit, state.head)
-        count = gitutil.count_commits(root, commit, state.head)
+        committed = work_changes(root, base_ref(root, status) or commit, current_head)
+        count = gitutil.count_commits(root, commit, current_head)
         if count:
-            stat = gitutil.shortstat(root, commit, state.head, BOOKKEEPING)
+            stat = gitutil.shortstat(root, commit, current_head, BOOKKEEPING)
             changes_section.append(f"- {count} commit(s) since {_short(commit)}" + (f": {stat}" if stat else ""))
-            changes_section += [f"  - {line}" for line in gitutil.log_oneline(root, commit, state.head, LIST_MAX)]
+            changes_section += [f"  - {line}" for line in gitutil.log_oneline(root, commit, current_head, LIST_MAX)]
     if committed:
         attention.append(
             f"Work was committed after the last save and never saved ({len(committed)} file(s)). "
@@ -299,7 +323,6 @@ def build_brief(
     for row in rows:
         if row.alarming:
             attention.append(f"Check `{row.check.name}` {row.describe(code_changed)}.")
-    uncommitted = uncommitted_changes(root, state)
     if uncommitted:
         changes_section.append(f"- Uncommitted changes: {_names(uncommitted)}")
 
@@ -342,7 +365,12 @@ def build_brief(
     if session:
         models = ", ".join(session.get("models") or []) or "model unknown"
         who = f"{session.get('agent')} ({models})"
-        if session.get("session_id"):
+        if read_only:
+            out += [
+                f"This session is read-only ({who}): checks were not re-run and no repository files were modified.",
+                "",
+            ]
+        elif session.get("session_id"):
             out += [f"This session is recorded as {who} through shiftnote hooks. Shell commands are logged "
                     "automatically; you don't need --agent or --model.", ""]  # fmt: skip
         elif session.get("agent") in (None, "unknown"):

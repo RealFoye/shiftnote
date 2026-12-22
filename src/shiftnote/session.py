@@ -23,9 +23,9 @@ from pathlib import Path
 
 from . import gitutil, handoff
 from .config import CONFLICTS_DIR, HANDOFF_PATH, LOCAL_DIR, SESSIONS_DIR
-from .record import capture
+from .record import capture, preserve_pending, resolve_lock_timeout
 from .user import current_runtime, format_runtime, local_dir
-from .util import file_lock, load_json, now_iso, sha256, write_json
+from .util import LockError, file_lock, load_json, now_iso, sha256, write_json
 
 AGENT_ENV = "SHIFTNOTE_AGENT"
 MODEL_ENV = "SHIFTNOTE_MODEL"
@@ -334,10 +334,63 @@ def _merge_handoff_map(base: dict[str, list[str]], extra: dict[str, list[str]]) 
     return {k: v for k, v in merged.items() if v}
 
 
-def write_record(root: Path, st: dict, *, status: dict | None = None) -> dict | None:
+def write_record(root: Path, st: dict, *, status: dict | None = None, lock_timeout: float | None = None) -> dict | None:
     """Refresh the session's public record. Sessions that did nothing leave no file."""
     path = record_path(root, st["key"])
-    with file_lock(root / SESSIONS_DIR / f".{st['key']}.lock"):
+    lock_path = root / SESSIONS_DIR / f".{st['key']}.lock"
+    timeout = resolve_lock_timeout(lock_timeout)
+    with file_lock(lock_path, timeout=timeout) as lock:
+        if not lock.acquired:
+            candidate = {
+                "version": 1,
+                "key": st["key"],
+                "agent": st.get("agent"),
+                "session_id": st.get("session_id"),
+                "models": st.get("models") or [],
+                "runtime": st.get("runtime") or current_runtime(),
+                "started_at": st.get("started_at"),
+                "last_seen_at": now_iso(),
+                "start_commit": st.get("head"),
+                "end_commit": gitutil.head(root),
+                "commits": st.get("commits") or [],
+                "handoff": {"added": st.get("handoff_added") or {}, "removed": st.get("handoff_removed") or {}},
+                "checks": (
+                    {name: c.get("status") for name, c in (status.get("checks") or {}).items()}
+                    if status is not None
+                    else None
+                ),
+            }
+            if st.get("interrupted"):
+                candidate["interrupted"] = st["interrupted"]
+            if status is not None:
+                candidate["saved_at"] = status.get("saved_at")
+            active = (
+                candidate["commits"]
+                or candidate["handoff"]["added"]
+                or candidate["handoff"]["removed"]
+                or candidate["checks"]
+                or candidate.get("interrupted")
+            )
+            if not (active or path.exists()):
+                return None
+            pending_rel = preserve_pending(
+                root,
+                f"pending-session-{st['key']}",
+                {
+                    "kind": "pending-session",
+                    "detected_at": now_iso(),
+                    "reason": lock.reason,
+                    "pending_record": candidate,
+                },
+            )
+            where = f"; pending data preserved at {pending_rel}" if pending_rel else ""
+            raise LockError(
+                f"could not acquire session lock ({lock.reason}); {SESSIONS_DIR}/{st['key']}.json was not "
+                f"overwritten{where}. Retry once the other write finishes.",
+                lock_path=lock_path,
+                pending_path=pending_rel,
+                reason=lock.reason,
+            )
         existing = load_json(path) or {}
         models = list(dict.fromkeys([*(existing.get("models") or []), *(st.get("models") or [])]))
         commits = _merge_commits(st.get("commits") or [], existing.get("commits") or [])

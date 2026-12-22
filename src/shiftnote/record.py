@@ -7,16 +7,48 @@ the commit and work-tree snapshot they were measured on. Agents never write it.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gitutil, handoff
+from . import gitutil
 from .checks import CheckResult, run_checks
 from .config import BOOKKEEPING, CONFLICTS_DIR, HANDOFF_PATH, SESSIONS_DIR, STATE_DIR, STATUS_PATH, Config
-from .user import current_runtime
-from .util import file_lock, load_json, now_iso, sha256, write_json
+from .user import current_runtime, repo_state_dir
+from .util import LockError, file_lock, load_json, now_iso, sha256, write_json
+
+LOCK_TIMEOUT_ENV = "SHIFTNOTE_LOCK_TIMEOUT"
+DEFAULT_LOCK_TIMEOUT = 5.0
+
+
+def resolve_lock_timeout(override: float | None = None) -> float:
+    if override is not None:
+        return max(0.0, override)
+    raw = os.environ.get(LOCK_TIMEOUT_ENV, "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return DEFAULT_LOCK_TIMEOUT
+
+
+def preserve_pending(root: Path, prefix: str, payload: dict) -> str | None:
+    """Save an unapplied record when a lock cannot be acquired, preferring .shiftnote/conflicts/."""
+    name = f"{prefix}-{secrets.token_hex(4)}.json"
+    rel = f"{CONFLICTS_DIR}/{name}"
+    try:
+        write_json(root / rel, payload)
+        return rel
+    except OSError:
+        fallback = repo_state_dir(root) / "pending" / name
+        try:
+            write_json(fallback, payload)
+            return str(fallback)
+        except OSError:
+            return None
 
 
 @dataclass
@@ -79,7 +111,8 @@ def read_fresh_state(
 ) -> tuple[dict | None, str, str | None]:
     """Read status.json and HANDOFF.md with bounded retries when a shared mount cache lags.
 
-    Returns ``(status, handoff_text, stale_warning)``. ``stale_warning`` is None when consistent.
+    Verifies the ``handoff_sha256`` recorded in ``status.json`` against the same read of ``HANDOFF.md``.
+    Returns ``(status, handoff_text, warning)``. ``warning`` is None when consistent.
     """
     status: dict | None = None
     handoff_text = ""
@@ -88,31 +121,55 @@ def read_fresh_state(
     for attempt in range(attempts):
         status_file = root / STATUS_PATH
         status = load_status(root)
-        handoff_text = handoff.read(root)
-        reasons: list[str] = []
+        handoff_file = root / HANDOFF_PATH
+        try:
+            raw_handoff = handoff_file.read_bytes() if handoff_file.is_file() else None
+        except OSError:
+            raw_handoff = None
+        handoff_text = raw_handoff.decode("utf-8", errors="replace") if raw_handoff is not None else ""
+        handoff_digest = sha256(raw_handoff) if raw_handoff is not None else None
+
+        stale_reasons: list[str] = []
         if status_file.is_file() and status is None:
-            reasons.append(f"{STATUS_PATH} exists but could not be parsed (possible in-flight write or stale cache)")
+            stale_reasons.append(
+                f"{STATUS_PATH} exists but could not be parsed (possible in-flight write or stale cache)"
+            )
         if expected_revision is not None:
             seen_rev = _revision(status)
             if status is None or seen_rev < expected_revision:
-                reasons.append(
+                stale_reasons.append(
                     f"expected save revision >= {expected_revision}, but saw {seen_rev if status else 'none'}"
                 )
         if expected_marker and expected_marker not in handoff_text:
-            reasons.append(f"expected handoff marker {expected_marker!r} is not visible in {HANDOFF_PATH} yet")
+            stale_reasons.append(f"expected handoff marker {expected_marker!r} is not visible in {HANDOFF_PATH} yet")
         newest_saved = _newest_session_saved_at(root)
         status_saved = str((status or {}).get("saved_at") or "")
         if newest_saved and status_saved and newest_saved > status_saved:
-            reasons.append(
+            stale_reasons.append(
                 f"{STATUS_PATH} (saved_at {status_saved}) is older than a newer session record ({newest_saved})"
             )
-        if not reasons:
+
+        saved_hash = (status or {}).get("handoff_sha256")
+        digest_mismatch = isinstance(saved_hash, str) and bool(saved_hash) and handoff_digest != saved_hash
+
+        if not stale_reasons and not digest_mismatch:
             return status, handoff_text, None
-        warning = (
-            "Shared directory cache may be stale after bounded retries ("
-            + "; ".join(reasons)
-            + "). Refresh or sync the shared folder before editing or saving to avoid overwriting newer work."
-        )
+
+        if stale_reasons:
+            parts = list(stale_reasons)
+            if digest_mismatch:
+                parts.append(f"{HANDOFF_PATH} digest differs from {STATUS_PATH}")
+            warning = (
+                "Shared directory cache may be stale after bounded retries ("
+                + "; ".join(parts)
+                + "). Refresh or sync the shared folder before editing or saving to avoid overwriting newer work."
+            )
+        else:
+            warning = (
+                f"{HANDOFF_PATH} content does not match the digest saved in {STATUS_PATH}; "
+                "this may be a normal unsaved handoff edit or a shared-directory cache delay. "
+                "Verify you see the latest handoff before editing or saving."
+            )
         if attempt + 1 < attempts:
             time.sleep(delay)
     return status, handoff_text, warning
@@ -164,11 +221,15 @@ def _check_entry(r: CheckResult) -> dict[str, object]:
     return entry
 
 
-def save(root: Path, cfg: Config, *, session: str | None = None) -> tuple[dict, list[CheckResult]]:
+def save(
+    root: Path, cfg: Config, *, session: str | None = None, lock_timeout: float | None = None
+) -> tuple[dict, list[CheckResult]]:
     """Run the save-phase checks and record their results with the state they were measured on.
 
-    Uses atomic writes and conflict detection: if another session saved concurrently while checks ran,
-    the displaced status snapshot is preserved under ``.shiftnote/conflicts/`` instead of being lost.
+    Uses atomic writes, strict lock acquisition, and conflict detection: if the lock cannot be acquired,
+    raises ``LockError`` without overwriting ``status.json`` (preserving the candidate under
+    ``.shiftnote/conflicts/`` or machine-local pending storage). If another session saved concurrently
+    while checks ran, the displaced snapshot is preserved under ``.shiftnote/conflicts/``.
     """
     before = load_status(root)
     before_digest = _status_digest(before)
@@ -176,7 +237,39 @@ def save(root: Path, cfg: Config, *, session: str | None = None) -> tuple[dict, 
     results = run_checks(root, cfg, "save")
     dirty = uncommitted_changes(root, state)
     rt = current_runtime()
-    with file_lock(root / STATE_DIR / ".save.lock"):
+    lock_path = root / STATE_DIR / ".save.lock"
+    timeout = resolve_lock_timeout(lock_timeout)
+    with file_lock(lock_path, timeout=timeout) as lock:
+        if not lock.acquired:
+            pending_record = {
+                "version": 1,
+                "saved_at": now_iso(),
+                "session": session,
+                "runtime": rt,
+                "commit": state.head,
+                "tree": state.tree,
+                "dirty": bool(dirty),
+                "handoff_sha256": file_hash(root, HANDOFF_PATH),
+                "checks": {r.name: _check_entry(r) for r in results},
+            }
+            pending_rel = preserve_pending(
+                root,
+                f"pending-status-rev{_revision(before) + 1}",
+                {
+                    "kind": "pending-status",
+                    "detected_at": now_iso(),
+                    "reason": lock.reason,
+                    "pending_record": pending_record,
+                },
+            )
+            where = f"; pending data preserved at {pending_rel}" if pending_rel else ""
+            raise LockError(
+                f"could not acquire save lock ({lock.reason}); {STATUS_PATH} was not overwritten{where}. "
+                "Retry `shiftnote save` once the other write finishes.",
+                lock_path=lock_path,
+                pending_path=pending_rel,
+                reason=lock.reason,
+            )
         current = load_status(root)
         current_digest = _status_digest(current)
         revision = max(_revision(before), _revision(current)) + 1

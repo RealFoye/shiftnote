@@ -41,9 +41,10 @@ from .user import (
     prune_session_index,
     record_receipt,
     remember_root,
+    repo_state_dir,
     session_roots,
 )
-from .util import now_iso, sha256
+from .util import LockError, now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 READ_ONLY_ENV = "SHIFTNOTE_READ_ONLY"
@@ -132,15 +133,16 @@ def _is_read_only(inp: HookInput) -> bool:
 def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
     """Returns a message that makes the agent continue, or None after saving the record."""
     if _is_read_only(inp):
-        cur["stopped_at"] = now_iso()
-        cur.pop("interrupted", None)
-        save_state(root, cur)
         return None
     changed_handoff = observe(root, cur)
     trusted, _ = checks_trusted_for_repo(root, cfg)
     if not trusted:
+        promote_cited(root)
         save_state(root, cur)
-        write_record(root, cur)  # don't run unapproved check commands unattended; the next brief reports it
+        try:
+            write_record(root, cur)  # don't run unapproved check commands unattended; the next brief reports it
+        except LockError as exc:
+            print(f"shiftnote: WARNING: could not save session record ({exc})", file=sys.stderr)
         return None
 
     state = capture(root)
@@ -167,13 +169,24 @@ def stop(root: Path, cfg: Config, inp: HookInput, cur: dict) -> str | None:
         return stop_message(root, cur, why, optional=optional)
 
     promote_cited(root)
-    status = save(root, cfg, session=cur["key"])[0] if needs_save(root, cfg, state) else None
+    status = None
+    save_failed = False
+    if needs_save(root, cfg, state):
+        try:
+            status = save(root, cfg, session=cur["key"])[0]
+        except LockError as exc:
+            save_failed = True
+            print(f"shiftnote: WARNING: save did not complete ({exc})", file=sys.stderr)
     if status is not None:
         cur["handoff_changes_since_save"] = 0
     cur["stopped_at"] = now_iso()
     cur.pop("interrupted", None)  # finished a turn normally after all
     save_state(root, cur)
-    write_record(root, cur, status=status)
+    if not save_failed:
+        try:
+            write_record(root, cur, status=status)
+        except LockError as exc:
+            print(f"shiftnote: WARNING: could not save session record ({exc})", file=sys.stderr)
     return None
 
 
@@ -188,31 +201,36 @@ def interrupted(root: Path, inp: HookInput, cur: dict) -> None:
     cur["interrupted"] = {"at": now_iso(), "reason": inp.error or "unknown"}
     promote_cited(root)
     save_state(root, cur)
-    write_record(root, cur)
+    try:
+        write_record(root, cur)
+    except LockError as exc:
+        print(f"shiftnote: WARNING: could not save interrupted session record ({exc})", file=sys.stderr)
 
 
-def _keep_payload(root: Path, agent: str, event: str, payload: dict) -> None:
+def _keep_payload(root: Path, agent: str, event: str, payload: dict, *, private_only: bool = False) -> None:
     """Keep the latest raw payload per agent and event (machine-local), to check adapters against reality."""
     try:
-        path = local_dir(root) / "payloads" / f"{agent}-{event}.json"
+        base = repo_state_dir(root) if private_only else local_dir(root)
+        path = base / "payloads" / f"{agent}-{event}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2)[:200_000], encoding="utf-8")
     except OSError:
         pass
 
 
-def _claim_path(root: Path, agent: str, event: str, payload: dict) -> Path:
+def _claim_path(root: Path, agent: str, event: str, payload: dict, *, private_only: bool = False) -> Path:
     key = sha256(json.dumps([agent, event, payload], sort_keys=True, ensure_ascii=False).encode())[-32:]
-    return local_dir(root) / "events" / key
+    base = repo_state_dir(root) if private_only else local_dir(root)
+    return base / "events" / key
 
 
-def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> bool:
+def _claim(root: Path, agent: str, event: str, payload: dict, scope: str, *, private_only: bool = False) -> bool:
     """False if the other scope's hook already handled this very event (same agent, event and payload).
 
     A project and a global hook both receive the identical payload, at the same moment. A repeat from the
     same scope is a new event that happens to look the same (e.g. two identical stops), so it goes through.
     """
-    path = _claim_path(root, agent, event, payload)
+    path = _claim_path(root, agent, event, payload, private_only=private_only)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
@@ -233,10 +251,10 @@ def _claim(root: Path, agent: str, event: str, payload: dict, scope: str) -> boo
     return True
 
 
-def _touch_claim(root: Path, agent: str, event: str, payload: dict) -> None:
+def _touch_claim(root: Path, agent: str, event: str, payload: dict, *, private_only: bool = False) -> None:
     """Refresh claim mtime on completion so sequential hooks after slow checks still deduplicate."""
     try:
-        path = _claim_path(root, agent, event, payload)
+        path = _claim_path(root, agent, event, payload, private_only=private_only)
         if path.is_file():
             os.utime(path, None)
     except OSError:
@@ -284,16 +302,39 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
          created: list[str] | None = None, note: str | None = None) -> dict | None:  # fmt: skip
     """Handle one event for one initialised project."""
     agent, event = inp.agent, inp.event
-    if event != "pre-tool-use" and not _claim(root, agent, event, payload, scope):
+    read_only = _is_read_only(inp)
+    if event != "pre-tool-use" and not _claim(root, agent, event, payload, scope, private_only=read_only):
         return adapter.nothing()
     try:
-        _keep_payload(root, agent, event, payload)
+        _keep_payload(root, agent, event, payload, private_only=read_only)
         cfg_source, cfg_hash = _receipt_meta(agent, scope)
         record_receipt(root, agent, event, scope=scope, config_source=cfg_source, config_hash=cfg_hash)
         cfg = load_config(root)
         if event == "pre-tool-use":
             reason = guard(root, cfg, inp)
             return adapter.deny(reason) if reason else adapter.nothing()
+
+        if read_only:
+            # Read-only session: never write worktree, .git objects, seen.json, or project-local logs.
+            if event == "session-start":
+                ephemeral = {
+                    "agent": inp.agent,
+                    "session_id": inp.session_id,
+                    "models": [inp.model] if inp.model else [],
+                }
+                if not ephemeral["models"] and inp.transcript_path and agent == "claude-code":
+                    add_model(ephemeral, model_from_transcript(inp.transcript_path))
+                text = build_brief(
+                    root,
+                    cfg,
+                    run=False,
+                    read_only=True,
+                    session=ephemeral,
+                    skipped="this session is read-only",
+                    note=note,
+                )
+                return adapter.context(text)
+            return adapter.nothing()
 
         ident = Identity(inp.agent, inp.session_id, inp.model)
         cur = start_session(root, ident) if event == "session-start" else current_session(root, ident)
@@ -309,8 +350,7 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
             save_state(root, cur)
             return adapter.context(text)
         if event in ("post-tool-use", "post-tool-use-failure"):
-            if not _is_read_only(inp):
-                observe(root, cur)
+            observe(root, cur)
             if inp.tool_kind == "shell" and inp.command:
                 workdir = inp.cwd or Path.cwd()
                 inside = workdir.resolve().is_relative_to(root.resolve())
@@ -327,7 +367,7 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
         return adapter.nothing()
     finally:
         if event != "pre-tool-use":
-            _touch_claim(root, agent, event, payload)
+            _touch_claim(root, agent, event, payload, private_only=read_only)
 
 
 def _set_up(root: Path, user: UserConfig) -> list[str]:

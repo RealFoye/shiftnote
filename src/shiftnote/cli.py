@@ -29,6 +29,7 @@ from .review import build_review
 from .scaffold import init
 from .session import Identity, current_session, identity_from_env, observe, save_state, write_record
 from .user import STORAGE_MODES
+from .util import LockError
 
 NOT_A_TTY = (
     "shiftnote approve must be run by a human in an interactive terminal.\n"
@@ -466,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             for line in lines:
                 print(f"shiftnote: {line}")
             return 0
-    except (ConfigError, ValueError, gitutil.GitError) as exc:
+    except (ConfigError, ValueError, gitutil.GitError, LockError) as exc:
         print(f"shiftnote: {exc}", file=sys.stderr)
         return 2
     return 0

@@ -10,6 +10,7 @@ import re
 import tempfile
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -87,15 +88,35 @@ def write_json(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
+class LockError(RuntimeError):
+    """Raised when a cross-process write lock cannot be acquired."""
+
+    def __init__(self, message: str, *, lock_path: Path, pending_path: str | None = None, reason: str = "") -> None:
+        super().__init__(message)
+        self.lock_path = lock_path
+        self.pending_path = pending_path
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class LockResult:
+    acquired: bool
+    reason: str = ""
+
+    def __bool__(self) -> bool:
+        return self.acquired
+
+
 @contextlib.contextmanager
-def file_lock(path: Path, *, timeout: float = 5.0, stale_after: float = 60.0) -> Iterator[bool]:
-    """Cross-process and shared-mount lock using O_CREAT|O_EXCL. Yields True if acquired."""
+def file_lock(path: Path, *, timeout: float = 5.0, stale_after: float = 60.0) -> Iterator[LockResult]:
+    """Cross-process and shared-mount lock using O_CREAT|O_EXCL. Yields a LockResult."""
     acquired = False
-    deadline = time.monotonic() + timeout
+    reason = ""
+    deadline = time.monotonic() + max(0.0, timeout)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        yield False
+    except OSError as exc:
+        yield LockResult(False, f"cannot create lock directory: {exc}")
         return
     while True:
         try:
@@ -109,9 +130,11 @@ def file_lock(path: Path, *, timeout: float = 5.0, stale_after: float = 60.0) ->
             except OSError:
                 pass
             if time.monotonic() >= deadline:
+                reason = f"timed out waiting for lock {path.name} after {timeout:.2f}s"
                 break
             time.sleep(0.05)
-        except OSError:
+        except OSError as exc:
+            reason = f"cannot create lock {path.name}: {exc}"
             break
         else:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -119,7 +142,7 @@ def file_lock(path: Path, *, timeout: float = 5.0, stale_after: float = 60.0) ->
             acquired = True
             break
     try:
-        yield acquired
+        yield LockResult(acquired, reason)
     finally:
         if acquired:
             try:

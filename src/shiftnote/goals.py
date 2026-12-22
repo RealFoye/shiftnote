@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import gitutil
 from .config import APPROVALS_LOG, APPROVED_PATH, CONFIG_PATH, GOALS_PATH, STATE_DIR, Config
+from .user import local_storage_mode
 from .util import now_iso, sha256
 
 ALWAYS_GOALS = (GOALS_PATH, CONFIG_PATH)
@@ -89,11 +90,13 @@ class GoalDiff:
         return self.clean and not self.added
 
 
-def checks_trusted(cfg: Config, diff: GoalDiff) -> bool:
+def checks_trusted(cfg: Config, diff: GoalDiff, *, require_approval: bool = False) -> bool:
     """Whether check commands may run unattended (from a hook).
 
     Refuses when .shiftnote/approved.json is unreadable, or when .shiftnote/config.toml differs from an
     existing human approval (including turning [goals] lock off or adding an unapproved config.toml).
+    When ``require_approval`` is True (shared/private-storage projects), also refuses when no human
+    approval record exists yet.
     """
     if diff.unreadable_record:
         return False
@@ -102,21 +105,30 @@ def checks_trusted(cfg: Config, diff: GoalDiff) -> bool:
             return False
         if CONFIG_PATH in diff.added:
             return False
+        return True
+    if require_approval and cfg.checks:
+        return False
     if not cfg.lock_goals:
         return True
     return CONFIG_PATH not in diff.modified and CONFIG_PATH not in diff.deleted
 
 
-def checks_trusted_for_repo(root: Path, cfg: Config) -> tuple[bool, GoalDiff | None]:
-    """Trust check for unattended hooks, catching unapproved edits even if [goals] lock was flipped off."""
+def checks_trusted_for_repo(
+    root: Path, cfg: Config, *, require_approval: bool | None = None
+) -> tuple[bool, GoalDiff | None]:
+    """Trust check for unattended hooks, catching unapproved edits and unapproved shared projects."""
+    strict = (local_storage_mode() == "private") if require_approval is None else require_approval
     if cfg.lock_goals:
         diff = diff_goals(root, cfg)
-        return checks_trusted(cfg, diff), diff
+        return checks_trusted(cfg, diff, require_approval=strict), diff
     record, unreadable = load_approved(root)
     if record is None and not unreadable:
+        if strict and cfg.checks:
+            diff = diff_goals(root, cfg)
+            return False, diff
         return True, None
     diff = diff_goals(root, cfg)
-    trusted = checks_trusted(cfg, diff)
+    trusted = checks_trusted(cfg, diff, require_approval=strict)
     return trusted, None if trusted else diff
 
 
