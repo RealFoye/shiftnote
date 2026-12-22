@@ -13,7 +13,7 @@
 ## 下一步
 
 - 在新会话里实测三件事（作者在 Codex 里先用 `/hooks` 确认一次新 hook）：在已有记录的项目的上层文件夹里开会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。另外看第一次在没有记录的桌面项目里开会话时，自动建记录是否顺利、agent 有没有告诉作者。
-- 真实跨环境自动交接待验证：目前多环境隔离存储、可预览安装、分端诊断、双接力顺序与并发冲突保护均仅在隔离临时目录与模拟 hook 事件下验证；真实共享挂载仓库的自动触发与两端升级需在用户明确授权部署后再验收。
+- 真实跨环境自动交接待验证：目前多环境隔离存储、可预览安装、分端诊断、双接力顺序、只读会话零写入与双进程保存锁保护均仅在隔离临时目录与模拟事件下验证；真实共享挂载仓库的自动触发、两端升级以及外部派单工具是否显式传递只读信号（`SHIFTNOTE_READ_ONLY` / `read_only`）需在用户授权后联合实测。
 - 可以考虑：`shiftnote save` 把本机命令转成仓库证据之前，先扫一遍家目录路径和邮箱并提醒（这次是靠测试里的隐私检查才发现）。
 - 全局 hook 会不会和作者已有的 Orca 等 hook 互相影响，要在真实应用里看一次（测试里保留了别的工具的 hook）。
 - Claude Code 新会话还没试：开工时是否写入 `SHIFTNOTE_SESSION`、`shiftnote run` 的证据是否归到这个新会话。
@@ -72,7 +72,8 @@
 - 2026-12-22 新增可选的本机私有存储模式（`local_storage = "private"` / `SHIFTNOTE_LOCAL_STORAGE=private`）：把原始 hook payload、命令日志、临时会话态、去重标记和只读 `.git` 回退快照对象按仓库工作副本隔离存放到每端 `$XDG_STATE_HOME/shiftnote/repos/`，仅把非敏感的 `seen.json`（只含 HEAD 与已在共享 `HANDOFF.md` 中公开的条目摘要）留在仓库用于跨端归属协调；原有 `.shiftnote/local/` 目录绝不自动删除，只在 `doctor` 给迁移提示。agent 决定，理由：共享读写挂载下 `.gitignore` 无法阻止对端读取私有日志，同时不能因整体搬走 `local/` 而丢失归属。
 - 2026-12-22 `doctor` 改用每端私有状态目录下的极简事件回执（`$XDG_STATE_HOME/shiftnote/receipts/`）判断“本环境是否实际触发过”，并支持 `doctor --agent <name>`；单端卸载（`install <agent> --global --remove`）不再删除共用 `~/.config/shiftnote/config.toml`，仅全量 `--remove` 时删除。agent 决定，理由：共享目录里旧环境留下的 payload 会让另一端误判已接通，且单端移除不该破坏其余助手的目录范围。
 - 2026-12-22 加固 `goals.checks_trusted`：只要 `.shiftnote/approved.json` 存在或不可读，即便 `.shiftnote/config.toml` 里 `[goals] lock` 被改回 `false` 或 `config.toml` 未被纳入已签字清单，hook 也拒绝自动执行未经认可的检查命令。agent 决定，理由：防止共享目录的未审批配置修改绕过目标锁在宿主机自动执行命令。
-- 2026-12-22 跨系统检查与并发保护：新增可选检查平台过滤 `os = [...]`（非目标系统标为 `skipped`）、退出码 126/127 与执行层缺失识别为 `unavailable`（区别于 `fail`），在 `status.json` 记录来源环境与单调 `revision`；写入改用原子替换加跨挂载锁，并发保存冲突时把被覆盖快照保留到 `.shiftnote/conflicts/`，读取共享记录支持有限重试并在持续陈旧时明确提示刷新。agent 决定。
+- 2026-12-22 跨系统检查与并发保护：新增可选检查平台过滤 `os = [...]`（非目标系统标为 `skipped`）、退出码 126/127 与执行层缺失识别为 `unavailable`（区别于 `fail`），在 `status.json` 记录来源环境与单调 `revision`；写入改用原子替换加跨挂载锁，拿不到锁时拒绝覆盖并把待处理记录另存到 `.shiftnote/conflicts/`（不可写时回退至本机私有目录），CLI 返回非零、hook 写 stderr 并容错退出 0；读取共享记录支持有限重试并默认比对 `HANDOFF.md` 与 `status.json` 的 `handoff_sha256` 摘要，仍不一致时给出中性提示（区分未保存编辑或共享缓存延迟）。agent 决定。
+- 2026-12-22 只读会话与共享项目检查信任分离：在 `_act` 入口先判定只读态（`read_only` / `permission_mode=plan` / `SHIFTNOTE_READ_ONLY=1`），只读时用纯只读 `git --no-optional-locks status` 读简报，不跑检查、不写 `seen.json`/`.git` 对象/项目内日志，仅在本机私有状态目录记录回执；同时在 `local_storage = "private"` 共享模式下，未通过 `shiftnote approve` 审批的检查命令一律不自动执行，只允许读取记录。agent 决定（响应独立代码审查返工单）。
 
 ## 否决的方案
 
@@ -115,6 +116,7 @@
 - 2026-12-22 隐私测试拦下 `doctor` 打印 `CLAUDE_CONFIG_DIR` 展开路径的问题：环境变量路径可能包含账号目录名。已改成显示 `$CLAUDE_CONFIG_DIR/settings.json` / `$CODEX_HOME/hooks.json`，不再把展开后的目录名输出到诊断结果（回归测试见 `tests/test_privacy.py`）。
 - 2026-12-22 跨端 `StopFailure` 通知在两种边界下会漏报：一是对端已有同一秒内的旧本机会话态时仅按秒级 `last_seen_at` 比较会判平；二是会话在产生提交或改 `HANDOFF.md` 前就被打断时 `write_record` 会跳过写出。已改成补充毫秒级 `started_at` 比较并把 `interrupted` 视为活跃记录（回归测试见 `tests/test_attribution.py`）。
 - 2026-12-22 当 `SessionStart` 检查耗时超过 30 秒去重窗口（`CLAIM_SECONDS`）时，串行触发的项目 hook 与全局 hook 会重复执行。已改成 `_act` 完成时刷新去重标记 mtime（回归测试见 `tests/test_hooks.py`）。
+- 2026-12-22 独立审查查出三处漏洞并已复现修复：(1) 只读 `session-start` 仍调用了 `start_session`/`observe`/`capture`/`build_brief(run=True)` 导致写 `seen.json` 并运行未审批检查；(2) `save()` 和 `write_record()` 使用 `file_lock` 时未检查是否拿到锁，超时后仍覆盖写入；(3) `read_fresh_state()` 默认未比对 `status.json` 的 `handoff_sha256` 与同一次读取的 `HANDOFF.md`。三处均已修复并补齐三端只读、双进程锁竞争、共享项目未审批隔离与四类摘要比对回归测试。
 
 ## 发现与产物
 

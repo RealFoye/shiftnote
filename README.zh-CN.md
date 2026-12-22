@@ -113,7 +113,7 @@ shiftnote install claude-code --global --folder "$ROOT" --no-create --storage pr
 shiftnote doctor --agent claude-code
 ```
 
-若设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME`，安装和诊断只操作当前生效的配置文件，不会遍历其他账号，并保留已有第三方 hook 与 `.shiftnote-backup` 备份。原生与隔离环境的 Claude Code 记录仍统一归在 `claude-code` 角色下，可用 `shiftnote review --env <系统或标签>` 区分（旧记录显示 `env: unknown`）。如果某种非交互调用不触发 hook，按手动流程执行：`shiftnote brief --agent <工具> --model <模型>`、更新 `HANDOFF.md`、用 `shiftnote run -- <命令>` 记证据、结束前运行 `shiftnote save`。
+若设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME`，安装和诊断只操作当前生效的配置文件，不会遍历其他账号，并保留已有第三方 hook 与 `.shiftnote-backup` 备份。开启 `--storage private` 时，hook 可以直接读取共享交接记录，但自动检查命令需先经人工在终端运行 `shiftnote approve` 认可后才自动执行；只读会话（`permission_mode = "plan"`、`read_only = true` 或 `SHIFTNOTE_READ_ONLY=1`）只读简报，不跑检查、不写入仓库文件。原生与隔离环境的 Claude Code 记录仍统一归在 `claude-code` 角色下，可用 `shiftnote review --env <系统或标签>` 区分（旧记录显示 `env: unknown`）。如果某种非交互调用不触发 hook，按手动流程执行：`shiftnote brief --agent <工具> --model <模型>`、更新 `HANDOFF.md`、用 `shiftnote run -- <命令>` 记证据、结束前运行 `shiftnote save`。
 
 回退时运行 `shiftnote install <agent> --global --remove`（或用同目录的 `.shiftnote-backup` 恢复原配置文件），只撤本次新增的 hook，保留项目记录和其他助手的配置。
 

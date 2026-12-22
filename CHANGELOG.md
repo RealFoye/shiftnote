@@ -18,9 +18,11 @@ All notable changes to shiftnote are listed here. Versions follow [Semantic Vers
   stay outside shared mounted repositories while preserving cross-environment attribution and saved evidence.
 - Added optional runtime metadata (`os` and explicit `env_label`, never auto-guessed; legacy records show
   `unknown`), `shiftnote review --env`, optional per-check `os` filtering, distinct `unavailable` vs `skipped`
-  vs `fail` check results, bounded stale-cache retries, atomic writes with concurrent save conflict preservation
-  under `.shiftnote/conflicts/`, read-only session stop handling, and hardened `checks_trusted` protection
-  against unapproved `config.toml` changes even if `[goals] lock` is flipped off.
+  vs `fail` check results, bounded stale-cache retries (including default `HANDOFF.md` vs `status.json` digest
+  verification), atomic writes with strict lock acquisition (`LockError` + pending record preservation instead
+  of overwriting on timeout) and concurrent save conflict preservation under `.shiftnote/conflicts/`, zero-write
+  read-only hook sessions (no checks run, no `seen.json` or `.git` writes), and hardened `checks_trusted`
+  protection requiring human approval before unattended hook checks run in shared/private-storage repositories.
 
 ## 0.3.0 (2026-12-18)
 

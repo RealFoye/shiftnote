@@ -56,6 +56,7 @@ def isolated_git(monkeypatch, tmp_path):
         "SHIFTNOTE_LOCAL_STORAGE",
         "SHIFTNOTE_ENV",
         "SHIFTNOTE_READ_ONLY",
+        "SHIFTNOTE_LOCK_TIMEOUT",
     ):
         monkeypatch.delenv(var, raising=False)
 

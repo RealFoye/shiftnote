@@ -453,3 +453,330 @@ def test_concurrent_saves_detect_conflict_and_preserve_both_sides(repo, monkeypa
     assert "Concurrent save conflict(s) preserved under .shiftnote/conflicts/" in brief
     doc_text, _ = render(diagnose(repo))
     assert "concurrent save conflict" in doc_text
+
+
+def _snapshot_tree_bytes(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "codex", "antigravity"])
+@pytest.mark.parametrize("storage", ["repo", "private"])
+def test_read_only_sessions_have_zero_repo_side_effects_for_all_agents(repo, tmp_path, monkeypatch, agent, storage):
+    from shiftnote.evidence import run_and_record
+    from shiftnote.install import install_global
+    from shiftnote.session import Identity, start_session
+    from shiftnote.user import list_receipts
+
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", storage)
+    # Seed an existing handoff entry, saved evidence, and a check that creates a marker file if executed.
+    cur = start_session(repo, Identity("codex", "seed-1", "gpt-5.2-codex"))
+    _, ev = run_and_record(repo, cur, "true", cwd=repo)
+    append_handoff(repo, f"existing context backed by [{ev['id']}]")
+    config = repo / ".shiftnote/config.toml"
+    config.write_text('[[check]]\nname = "mark"\nrun = "touch check_ran.marker"\n\n[goals]\nlock = true\n')
+    commit_all(repo, "seed")
+    # Remove any local dir files created during seeding so seen.json absence is also verified.
+    seen_file = repo / ".shiftnote/local/seen.json"
+    if seen_file.exists():
+        seen_file.unlink()
+
+    def base_payload(sid, extra=None):
+        if agent == "antigravity":
+            data = {"workspacePaths": [str(repo)], "conversationId": sid, "modelName": "gemini-4-neon"}
+        else:
+            model = "claude-opus-5-5" if agent == "claude-code" else "gpt-5.2"
+            data = {"cwd": str(repo), "session_id": sid, "model": model}
+        if extra:
+            data.update(extra)
+        return data
+
+    ro_extra = {"permission_mode": "plan", "read_only": True} if agent == "claude-code" else {"read_only": True}
+    before = _snapshot_tree_bytes(repo)
+
+    start_out = handle(agent, "session-start", base_payload("ro-1", ro_extra))
+    brief_text = (
+        start_out["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if agent == "antigravity"
+        else start_out["hookSpecificOutput"]["additionalContext"]
+    )
+    assert f"existing context backed by [{ev['id']}]" in brief_text
+    assert "Not re-run: this session is read-only" in brief_text
+    assert "This session is read-only" in brief_text
+
+    if agent == "antigravity":
+        tool_extra = {
+            **ro_extra,
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "python3 -c 'print(1)'"}},
+            "result": "Command exited with code 0.\n\nCommand output:\n1",
+        }
+    else:
+        tool_extra = {
+            **ro_extra,
+            "tool_name": "Bash",
+            "tool_input": {"command": "python3 -c 'print(1)'"},
+            "tool_response": {"stdout": "1"},
+        }
+    assert handle(agent, "post-tool-use", base_payload("ro-1", tool_extra)) in (None, {})
+    if agent == "claude-code":
+        fail_payload = base_payload("ro-1", {**tool_extra, "error": "Exit code 1"})
+        assert handle(agent, "post-tool-use-failure", fail_payload) is None
+        assert handle(agent, "stop-failure", base_payload("ro-1", {**ro_extra, "error": "rate_limit"})) is None
+    assert handle(agent, "stop", base_payload("ro-1", ro_extra)) in (None, {})
+
+    assert not (repo / "check_ran.marker").exists()
+    assert not seen_file.exists()
+    assert _snapshot_tree_bytes(repo) == before
+    # Per-machine private receipts still record that this environment saw the hook.
+    assert list_receipts(repo, agent)
+
+    # Uninitialized repo: read-only global hooks leave it completely untouched (no auto-init).
+    fresh = tmp_path / f"fresh-{agent}-{storage}"
+    fresh.mkdir()
+    git(fresh, "init", "-q", "-b", "main")
+    install_global([agent], folders=[str(tmp_path)], storage=storage)
+    before_fresh = _snapshot_tree_bytes(fresh)
+    fresh_payload = (
+        {"workspacePaths": [str(fresh)], "conversationId": "ro-fresh", **ro_extra}
+        if agent == "antigravity"
+        else {"cwd": str(fresh), "session_id": "ro-fresh", **ro_extra}
+    )
+    assert handle(agent, "session-start", fresh_payload, scope="global") in (None, {})
+    assert handle(agent, "stop", fresh_payload, scope="global") in (None, {})
+    assert not (fresh / ".shiftnote").exists()
+    assert _snapshot_tree_bytes(fresh) == before_fresh
+
+    # Next normal writable session (after human approval) still runs checks and saves cleanly.
+    approve(repo, load_config(repo), "approve for writable session", by="Tester")
+    commit_all(repo, "approved")
+    w_out = handle(agent, "session-start", base_payload("rw-1"))
+    assert w_out is not None
+    assert (repo / "check_ran.marker").is_file()
+    append_handoff(repo, f"writable follow-up by {agent}")
+    write(repo, "src.txt", f"writable-{agent}-{storage}\n")
+    head = commit_all(repo, "writable work")
+    assert handle(agent, "stop", base_payload("rw-1")) in (None, {})
+    assert load_status(repo)["commit"] == head
+
+
+def test_save_lock_timeout_release_retry_creation_failure_and_multiprocess_contention(repo, monkeypatch, capsys):
+    import os
+    import subprocess
+    import sys
+
+    from shiftnote import hooks
+    from shiftnote.user import repo_state_dir
+
+    cfg = load_config(repo)
+    s1, _ = save(repo, cfg, session="initial")
+    assert s1["revision"] == 1
+    env = {**os.environ, "SHIFTNOTE_LOCK_TIMEOUT": "0.25"}
+
+    # 1. Hold .save.lock in another subprocess past timeout: CLI fails non-zero, preserves pending, keeps rev 1.
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, sys; p = sys.argv[1]; "
+                "fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644); "
+                "os.write(fd, b'holder\\n'); os.close(fd); "
+                "print('LOCKED', flush=True); sys.stdin.read(); os.unlink(p)"
+            ),
+            str(repo / ".shiftnote/.save.lock"),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "LOCKED"
+        blocked_cli = subprocess.run(
+            [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert blocked_cli.returncode != 0
+        assert "could not acquire save lock" in blocked_cli.stderr
+        assert "Retry" in blocked_cli.stderr
+        assert load_status(repo)["revision"] == 1
+        assert load_status(repo)["session"] == "initial"
+        pending_files = list((repo / ".shiftnote/conflicts").glob("pending-status-*.json"))
+        assert pending_files
+
+        # Hook stop while locked must stay exit-0 resilient, warn on stderr, and NOT overwrite status.json.
+        write(repo, "src.txt", "hook-locked\n")
+        append_handoff(repo, "note while locked")
+        commit_all(repo, "locked commit")
+        monkeypatch.setenv("SHIFTNOTE_LOCK_TIMEOUT", "0.2")
+        stop_stdin = json.dumps({"cwd": str(repo), "session_id": "hk1", "stop_hook_active": True})
+        monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(stop_stdin))
+        assert hooks.main("claude-code", "stop") == 0
+        assert "save did not complete" in capsys.readouterr().err
+        assert load_status(repo)["revision"] == 1
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=5)
+
+    # 2. After lock release, retry succeeds and advances revision cleanly.
+    retried = subprocess.run(
+        [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert retried.returncode == 0, retried.stderr
+    assert load_status(repo)["revision"] == 2
+
+    # 3. Lock creation failure (read-only .shiftnote + conflicts): CLI fails non-zero, rev 2 stays, fallback saved.
+    state_dir = repo / ".shiftnote"
+    conflicts_dir = state_dir / "conflicts"
+    conflicts_dir.chmod(0o555)
+    state_dir.chmod(0o555)
+    try:
+        unwritable = subprocess.run(
+            [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        state_dir.chmod(0o755)
+        conflicts_dir.chmod(0o755)
+    assert unwritable.returncode != 0
+    assert "could not acquire save lock" in unwritable.stderr
+    assert load_status(repo)["revision"] == 2
+    assert list((repo_state_dir(repo) / "pending").glob("pending-status-*.json"))
+
+    # 4. Normal two-process contention: lock serializes writes, revision increments, both sides stay recoverable.
+    slow_cmd = "python3 -c 'import time; time.sleep(0.35)'"
+    (repo / ".shiftnote/config.toml").write_text(f'[[check]]\nname = "slow"\nrun = "{slow_cmd}"\n')
+    contend_env = {**os.environ, "SHIFTNOTE_LOCK_TIMEOUT": "5.0"}
+    p1 = subprocess.Popen(
+        [sys.executable, "-m", "shiftnote", "save", "--agent", "codex"],
+        cwd=repo,
+        env=contend_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    p2 = subprocess.Popen(
+        [sys.executable, "-m", "shiftnote", "save", "--agent", "antigravity"],
+        cwd=repo,
+        env=contend_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out1, err1 = p1.communicate(timeout=15)
+    out2, err2 = p2.communicate(timeout=15)
+    assert p1.returncode == 0, err1
+    assert p2.returncode == 0, err2
+    final_status = load_status(repo)
+    assert final_status["revision"] == 4
+    displaced = list((repo / ".shiftnote/conflicts").glob("status-rev3-*.json"))
+    assert displaced, f"expected displaced rev3 conflict file; stdout1={out1!r}, stdout2={out2!r}"
+    preserved_rec = json.loads(displaced[0].read_text())["preserved_record"]
+    assert preserved_rec["revision"] == 3
+    assert preserved_rec["session"] != final_status["session"]
+
+
+def test_write_record_lock_timeout_does_not_overwrite_and_preserves_pending(repo):
+    from shiftnote.session import Identity, start_session, write_record
+    from shiftnote.util import LockError
+
+    st = start_session(repo, Identity("codex", "wr-lock-1", "gpt-5.2-codex"))
+    st["commits"] = [{"sha": "a" * 40, "subject": "first"}]
+    first = write_record(repo, st)
+    assert first is not None
+
+    lock_file = repo / ".shiftnote/sessions" / f".{st['key']}.lock"
+    lock_file.write_text("99999\n")
+    st["commits"].append({"sha": "b" * 40, "subject": "second"})
+    try:
+        with pytest.raises(LockError) as exc_info:
+            write_record(repo, st, lock_timeout=0.15)
+        assert exc_info.value.pending_path
+        assert (repo / exc_info.value.pending_path).is_file()
+        # Existing public session record must remain untouched.
+        on_disk = json.loads((repo / ".shiftnote/sessions" / f"{st['key']}.json").read_text())
+        assert [c["subject"] for c in on_disk["commits"]] == ["first"]
+    finally:
+        lock_file.unlink(missing_ok=True)
+
+    # After lock release, retry succeeds and merges both commits.
+    updated = write_record(repo, st, lock_timeout=0.5)
+    assert [c["subject"] for c in updated["commits"]] == ["first", "second"]
+
+
+def test_read_fresh_state_default_handoff_digest_four_cases(repo, monkeypatch):
+    from shiftnote import record
+
+    # Case 1: Legacy status.json without handoff_sha256 -> no false mismatch warning.
+    save(repo, load_config(repo))
+    status_file = repo / ".shiftnote/status.json"
+    legacy = json.loads(status_file.read_text())
+    del legacy["handoff_sha256"]
+    status_file.write_text(json.dumps(legacy))
+    _, _, warn_legacy = record.read_fresh_state(repo, retries=1, delay=0.0)
+    assert warn_legacy is None
+
+    # Case 2: Normal unsaved HANDOFF.md edit -> neutral warning, never overwrites HANDOFF.md.
+    save(repo, load_config(repo))
+    append_handoff(repo, "local unsaved edit")
+    expected_text = (repo / "HANDOFF.md").read_text()
+    _, got_text, warn_edit = record.read_fresh_state(repo, retries=1, delay=0.0)
+    assert got_text == expected_text
+    assert (repo / "HANDOFF.md").read_text() == expected_text
+    assert warn_edit is not None and "unsaved handoff edit" in warn_edit and "cache delay" in warn_edit
+
+    # Case 3: Mount sees new status.json first, old HANDOFF.md lags.
+    old_text = (repo / "HANDOFF.md").read_text()
+    new_text = old_text + "\n- MOUNT-NEW-HANDOFF\n"
+    (repo / "HANDOFF.md").write_text(new_text)
+    save(repo, load_config(repo))
+    # 3a: stays old after bounded retries -> warns by default (no explicit markers passed).
+    (repo / "HANDOFF.md").write_text(old_text)
+    _, _, warn_old_handoff = record.read_fresh_state(repo, retries=1, delay=0.0)
+    assert warn_old_handoff is not None and "does not match the digest" in warn_old_handoff
+    # 3b: HANDOFF.md catches up on attempt 2 -> retries and clears warning.
+    orig_load = record.load_status
+    calls = {"n": 0}
+
+    def refresh_handoff_on_second(root):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            (root / "HANDOFF.md").write_text(new_text)
+        return orig_load(root)
+
+    monkeypatch.setattr(record, "load_status", refresh_handoff_on_second)
+    _, synced_text, warn_recovered = record.read_fresh_state(repo, retries=2, delay=0.0)
+    assert calls["n"] == 2 and warn_recovered is None and "MOUNT-NEW-HANDOFF" in synced_text
+    monkeypatch.setattr(record, "load_status", orig_load)
+
+    # Case 4: Mount sees new HANDOFF.md first, old status.json lags.
+    old_status = status_file.read_text()
+    newer_text = new_text + "\n- MOUNT-NEWER-BODY\n"
+    (repo / "HANDOFF.md").write_text(newer_text)
+    save(repo, load_config(repo))
+    new_status = status_file.read_text()
+    # 4a: status.json stays old -> default check warns.
+    status_file.write_text(old_status)
+    _, _, warn_old_status = record.read_fresh_state(repo, retries=1, delay=0.0)
+    assert warn_old_status is not None and "does not match the digest" in warn_old_status
+    # 4b: status.json catches up on attempt 2 -> retries and clears warning.
+    calls2 = {"n": 0}
+
+    def refresh_status_on_second(root):
+        calls2["n"] += 1
+        if calls2["n"] == 2:
+            status_file.write_text(new_status)
+        return orig_load(root)
+
+    monkeypatch.setattr(record, "load_status", refresh_status_on_second)
+    _, _, warn_recovered2 = record.read_fresh_state(repo, retries=2, delay=0.0)
+    assert calls2["n"] == 2 and warn_recovered2 is None

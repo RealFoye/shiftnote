@@ -1,3 +1,4 @@
+import pytest
 from conftest import commit_all, git, write
 
 from shiftnote.config import APPROVALS_LOG, load_config
@@ -118,3 +119,49 @@ def test_approved_record_missing_config_is_not_trusted(repo):
     approved_file.write_text(json.dumps(record))
     cfg = load_config(repo)
     assert not checks_trusted(cfg, diff_goals(repo, cfg))
+
+
+@pytest.mark.parametrize("lock_setting", ["true", "false"])
+def test_shared_private_project_requires_approval_before_running_checks(repo, monkeypatch, lock_setting):
+    from conftest import append_handoff
+
+    from shiftnote.hooks import handle
+
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", "private")
+    config = repo / ".shiftnote/config.toml"
+    config.write_text(
+        f'[[check]]\nname = "mark"\nrun = "touch untrusted_check.marker"\n\n[goals]\nlock = {lock_setting}\n'
+    )
+    append_handoff(repo, "existing shared context marker")
+    commit_all(repo, "config without approval")
+
+    # Reading the record works, but unapproved checks must not run automatically on session-start or stop.
+    out = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-unapproved"})
+    brief_text = out["hookSpecificOutput"]["additionalContext"]
+    assert "existing shared context marker" in brief_text
+    assert "Checks were not run" in brief_text
+    assert not (repo / "untrusted_check.marker").exists()
+
+    write(repo, "src.txt", "v2\n")
+    append_handoff(repo, "writable note before approval")
+    commit_all(repo, "change")
+    assert handle("claude-code", "stop", {"cwd": str(repo), "session_id": "s-unapproved"}) is None
+    assert not (repo / "untrusted_check.marker").exists()
+
+    # Once approved by a human, normal writable sessions run checks and save cleanly.
+    approve(repo, load_config(repo), "approve shared checks", by="Tester")
+    out2 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-approved"})
+    assert "Checks were not run" not in out2["hookSpecificOutput"]["additionalContext"]
+    assert (repo / "untrusted_check.marker").is_file()
+
+    # Modifying config.toml or corrupting approved.json immediately blocks automatic checks again.
+    (repo / "untrusted_check.marker").unlink()
+    config.write_text(config.read_text().replace("untrusted_check.marker", "tampered_check.marker"))
+    out3 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-tampered"})
+    assert "Checks were not run" in out3["hookSpecificOutput"]["additionalContext"]
+    assert not (repo / "tampered_check.marker").exists()
+
+    (repo / ".shiftnote/approved.json").write_text("{corrupt")
+    out4 = handle("claude-code", "session-start", {"cwd": str(repo), "session_id": "s-corrupt"})
+    assert "Checks were not run" in out4["hookSpecificOutput"]["additionalContext"]
+    assert not (repo / "tampered_check.marker").exists()
