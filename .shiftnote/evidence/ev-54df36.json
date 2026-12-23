@@ -1,0 +1,20 @@
+{
+  "id": "ev-54df36",
+  "command": "python -m pytest -q -p no:cacheprovider tests/test_condense.py",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 93%]\n.....                                                                    [100%]\n77 passed in 19.73s",
+  "recorded_at": "2026-12-23T07:14:52+00:00",
+  "commit": "6b84afa0fd58349df093fa872664f36b0a52a98b",
+  "tree": "848cbb6790676c3795081fb5148cb0972fda1973",
+  "agent": "claude-code",
+  "model": "claude-opus-5-6",
+  "session": "20261223-065558-claude-code-bb7de40da1c6",
+  "source": "shiftnote run",
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "duration": 19.85,
+  "cwd": ".",
+  "dirty": false
+}

@@ -10,6 +10,8 @@
 - 0.3.0（全局 hook、提速、被打断提示）已发布并装到作者电脑上，但还没在三家真实应用的新会话里跑过，只用录下来的 hook 输入测过。
 - 2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。
 
+- 2026-12-23 `fix/claude-brief-limit` 已提交（82b8df3、6b84afa），还没推到 GitHub：Antigravity 的派单通道被宿主设成只读，不能提交也不能推送；Claude Code 所在环境没有 GitHub 登录（`git push --dry-run` 要用户名）。需要作者推送，或给其中一个 agent 推送权限。
+
 ## 下一步
 
 - 在新会话里实测三件事（作者在 Codex 里先用 `/hooks` 确认一次新 hook）：在已有记录的项目的上层文件夹里开会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。另外看第一次在没有记录的桌面项目里开会话时，自动建记录是否顺利、agent 有没有告诉作者。
@@ -21,6 +23,11 @@
   - 长会话里的收工提醒，两轮试点都没触发过；
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
+- 在真实 Claude Code 新会话里验证：长记录的精简简报、Plan 模式的只读说明、批准计划后能否恢复正常交接。
+- 推送 `fix/claude-brief-limit` 后先看 `windows-latest` CI，全绿再合进 `main`：`tests/test_windows.py` 里有 8 个用例只在 Windows 上跑，这一版也还没在 Windows、macOS 和其他 Python 版本上跑过（目前只有 Linux + Python 3.13：373 个通过 [ev-77073d] [ev-54df36]）。
+- 待作者决定：是否发 0.5.1（版本号没动，更新日志写在 Unreleased）；本仓库的 `.claude/settings.json` 要不要重跑 `shiftnote install claude-code`，好让 Windows 协作者的 `PowerShell` 命令也被记录。
+- 待定：`run`、`rerun`、`check`、`brief`、`approve` 是否也遵守 `SHIFTNOTE_READ_ONLY=1`；只读会话里 `.shiftnote/` 编辑被拒的提示是否改成只读措辞。
+- 待解决（作者提出）：Plan 模式转为可写后，如果第一次操作就是修改 `HANDOFF.md`，第一条决策可能缺少作者归属。旧版本也有这个问题，留待后续处理。
 
 ## 决策
 
@@ -76,6 +83,11 @@
 - 2026-12-22 只读会话与共享项目检查信任分离：在 `_act` 入口先判定只读态（`read_only` / `permission_mode=plan` / `SHIFTNOTE_READ_ONLY=1`），只读时用纯只读 `git --no-optional-locks status` 读简报，不跑检查、不写 `seen.json`/`.git` 对象/项目内日志，仅在本机私有状态目录记录回执；同时在 `local_storage = "private"` 共享模式下，未通过 `shiftnote approve` 审批的检查命令一律不自动执行，只允许读取记录。agent 决定（响应独立代码审查返工单）。
 - 2026-12-22 共享项目（`local_storage = "private"`）未锁定时的按机信任方案（替代全量强制 `shiftnote approve`）：对 `[goals] lock = false` 且不存在 `approved.json` 的项目，每台机器在私有状态目录 `~/.local/state/shiftnote/trusted/` 记录已认可的 `.shiftnote/config.toml` 摘要；本机执行 `init`、`install`、`check`、`save` 时自动记住信任，跨端新增或改写 `config.toml` 时 hook 暂停自动执行并在简报里要求 agent 直接在对话中展示检查命令、经用户同意后跑 `shiftnote check` 重新信任；已开锁或已有 `approved.json` 的项目仍严格要求终端 `shiftnote approve`。用户拍板（选方案 1，要求确认直接在对话里由 agent 询问而无需手动开终端），同步准备 0.4.0 发版。
 - 2026-12-22 原生 Windows 兼容与 0.5.0 发版：新增 `shiftnote hook --global` 参数，Windows 端生成直接调用 `shiftnote` 的原生 hook 命令（不依赖 POSIX `sh -c` / `env`，同时保持 macOS/Linux 旧 hook 写法不变以避免触发 Codex 重新确认），补齐 UTF-8 标准流、`.venv\Scripts` 与 TOML 反斜杠转义、Codex `command_execution` 工具名及跨平台测试，接通 `windows-latest` CI（Python 3.11–3.15 全绿）；同时在 `docs/AGENT_START.md` 增加 Windows 本机核查指引（引导用户电脑上的 agent 自行确认各桌面客户端实际配置路径与执行 shell），并在文档中如实标明“Windows CI 已通过，真实 Windows 客户端待验收”。用户拍板（要求做好兼容发 0.5.0，并把桌面客户端不确定的配置路径核查放进 agent 安装指引）。
+- 2026-12-22 Claude Code 简报超过 10,000 字符时改发精简版（最多 8,000），开头给出完整记录的路径并要求先读完；不调用模型，不改原始记录（作者拍板）。按优先级分配篇幅、用户拍板的决策优先保留，是 agent 的选择。改动在 `fix/claude-brief-limit`，未提交。
+- 2026-12-22 只读会话的完整和精简简报共用一份只读说明，只要求阅读、核对、报告（作者拍板）。说明里写明批准计划后限制结束，因为 SessionStart 不会重跑，否则之后的交接会被跳过（agent 提出）。
+- 2026-12-22 `SHIFTNOTE_READ_ONLY=1` 时 `shiftnote save` 在跑检查和写入前拒绝，退出码 2（作者建议）。其他会写入的命令这轮没加保护。
+- 2026-12-22 作者睡前交代：让 Antigravity 审阅最新版本，没有问题就由它推到 GitHub；它的意见要核实，真有问题才改，不要陷入无限循环；顺带把 Windows 修到和其他系统功能一致（作者没有 Windows 机器）。用户拍板。agent 据此和 Antigravity 约定最多两轮审阅。
+- 2026-12-22 Windows 对齐的几处取舍，都是 agent 决定：(1) 文本文件的摘要忽略 CRLF/LF 差别，而不是要求用户加 `.gitattributes`，因为那会改别人的仓库；旧版的原始摘要仍然认，不用重新批准。(2) 工具自己写的文件一律用 LF，人也会编辑的文件保留原来的换行。(3) `PowerShell` 在所有系统的 Claude Code hook 里都列上，因为 `.claude/settings.json` 会随仓库共享；Codex 的 hook 没动，改了要用户重新确认。
 
 ## 否决的方案
 
@@ -120,6 +132,9 @@
 - 2026-12-22 当 `SessionStart` 检查耗时超过 30 秒去重窗口（`CLAIM_SECONDS`）时，串行触发的项目 hook 与全局 hook 会重复执行。已改成 `_act` 完成时刷新去重标记 mtime（回归测试见 `tests/test_hooks.py`）。
 - 2026-12-22 独立审查查出三处漏洞并已复现修复：(1) 只读 `session-start` 仍调用了 `start_session`/`observe`/`capture`/`build_brief(run=True)` 导致写 `seen.json` 并运行未审批检查；(2) `save()` 和 `write_record()` 使用 `file_lock` 时未检查是否拿到锁，超时后仍覆盖写入；(3) `read_fresh_state()` 默认未比对 `status.json` 的 `handoff_sha256` 与同一次读取的 `HANDOFF.md`。三处均已修复并补齐三端只读、双进程锁竞争、共享项目未审批隔离与四类摘要比对回归测试。
 - 2026-12-22 `windows-latest` CI 首次运行抓出三处真实 Windows 问题并已修复（提交 `5815ed9`）：(1) Windows 下 `proc.kill()` 只杀外壳 `cmd.exe`、子进程仍占着 stdout 管道导致超时检查未立即退出，已改为 `taskkill /F /T /PID` 强杀整棵进程树；(2) Windows 的 `NUL`（`DEVNULL`）会被 `isatty()` 误报为 True，可能绕过 `shiftnote approve` 的交互终端校验，已改用 `GetConsoleMode` 校验真实控制台；(3) `read_fresh_state()` 解码原始字节保留了 Windows 的 `\r\n`，与 `Path.read_text()` 的 `\n` 不一致，已规范化返回文本换行并保持原始字节摘要一致。修复后 Ubuntu 与 Windows（Python 3.11–3.15，10 项矩阵）全绿（CI run `51065178370`）。
+- 2026-12-22 精简目标时按“有没有正文”过滤标题，会丢掉用标题写的目标；全部保留又会把没填的模板当成目标。现在只有全文都是模板自带标题时才算空。
+- 2026-12-22 0.5.0 的 Windows CI 全绿，但漏掉了 Git for Windows 默认的 `core.autocrlf=true`：测试设了 `GIT_CONFIG_NOSYSTEM=1`，把这个默认值屏蔽了。在 Linux 上用 `git clone -c core.autocrlf=true` 就能复现：没动过的克隆被报成“目标被修改”、检查不再自动运行、刚 `approve` 完暂存区检查仍不通过。CRLF 的 pre-commit 脚本 `sh` 读不了，CRLF 的补丁 `git apply` 不认。回归测试见 `tests/test_windows.py` [ev-77073d]。
+- 2026-12-22 通过派单工具找 Antigravity 时，它以无界面方式运行，第一次读文件的权限请求被自动拒绝，没有产出就结束了。在派单里列出 `allowed_paths` 并要求只读项目内文件后可以继续。
 
 ## 发现与产物
 
@@ -191,6 +206,8 @@
 - 2026-12-18 在临时 HOME 里走了一遍全局安装：install、doctor（PASS）、真实 hook 命令开会话后自动建记录、项目里的 doctor 显示"covered by your global hooks"。临时目录已删。
 - 2026-12-18 0.3.0 发布：推 v0.3.0 标签后 publish 流程一次跑通（run 50118376312），PyPI 上有 wheel 和 sdist，全新环境 `pip install shiftnote==0.3.0` 能装能用，GitHub Release v0.3.0 带安装包和发布证明。发布前在本机 Python 3.12、3.13、3.14 上各跑了一次干净安装检查。
 - 2026-12-18 本机安装：`~/.local` 里的 shiftnote（anaconda 的 Python，pip --user）从 PyPI 升级到 0.3.0；`shiftnote install --global` 写了三家的用户 hook，原来的 hook（Orca 等）和其他设置都没变，每个文件旁边有 `.shiftnote-backup`。在被跳过的项目里和桌面以外的文件夹里跑真实的全局 hook 命令，没有输出、没有建任何文件；doctor 在家目录、本项目和另一个已有记录的项目里都是 PASS。三家实际跑 agent 的进程，PATH 里都有 `~/.local/bin`（Antigravity 的主窗口进程没有，但 agent 跑在它的 language server 里，那里有），所以全局 hook 找得到 shiftnote。
+
+- 2026-12-23 Antigravity（gemini-4-neon-high，只读派单，没跑测试）分两轮审阅了这一版，结论是可以推送。第一轮的意见里有三条成立，已修：`file_lock` 等锁超过 1 秒后不再重试 Windows 的短暂拒绝访问；私有存储下 0.5.0 存的信任摘要升级后不认；`doctor` 读带 BOM 的 `HANDOFF.md` 会少算条目。两条没采纳，它复核后同意：`json.loads` 读字节时本来就认 BOM；精简简报某栏放不下时会写明“not shown”，不是悄悄丢掉。
 
 ## 目标修改提议
 

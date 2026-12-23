@@ -7,10 +7,14 @@
     "claude-opus-5-5"
   ],
   "started_at": "2026-12-17T16:22:14.059+00:00",
-  "last_seen_at": "2026-12-17T17:57:18+00:00",
+  "last_seen_at": "2026-12-17T17:57:31+00:00",
   "start_commit": "aa687864e19dedce446937963ae835702bf00c95",
-  "end_commit": "3889d531fd0e79179496bd494c9efe0bad0f809d",
+  "end_commit": "a54c8e27383e7d1b71f3107126ddf30942107ea5",
   "commits": [
+    {
+      "sha": "a54c8e27383e7d1b71f3107126ddf30942107ea5",
+      "subject": "Save the record after moving macOS CI"
+    },
     {
       "sha": "3889d531fd0e79179496bd494c9efe0bad0f809d",
       "subject": "Run push CI on Ubuntu only, and macOS by hand"

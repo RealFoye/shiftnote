@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "key": "20261223-065558-claude-code-bb7de40da1c6",
+  "agent": "claude-code",
+  "session_id": "7aff11c3-45dc-4eca-b52f-b1808353f295",
+  "models": [
+    "claude-opus-5-6"
+  ],
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "started_at": "2026-12-23T06:55:58.365+00:00",
+  "last_seen_at": "2026-12-23T07:15:13+00:00",
+  "start_commit": "482079cb2db983eafd4e4c1fab245df7e0ebaeb7",
+  "end_commit": "6b84afa0fd58349df093fa872664f36b0a52a98b",
+  "commits": [
+    {
+      "sha": "6b84afa0fd58349df093fa872664f36b0a52a98b",
+      "subject": "Bring Windows in line with macOS and Linux"
+    },
+    {
+      "sha": "82b8df3ab96600e9a8d57a502460e7bda84c0657",
+      "subject": "Condense long briefs for Claude Code and stop asking read-only sessions to write"
+    }
+  ],
+  "handoff": {
+    "added": {
+      "decisions": [
+        "- 2026-12-22 作者睡前交代：让 Antigravity 审阅最新版本，没有问题就由它推到 GitHub；它的意见要核实，真有问题才改，不要陷入无限循环；顺带把 Windows 修到和其他系统功能一致（作者没有 Windows 机器）。用户拍板。agent 据此和 Antigravity 约定最多两轮审阅。",
+        "- 2026-12-22 Windows 对齐的几处取舍，都是 agent 决定：(1) 文本文件的摘要忽略 CRLF/LF 差别，而不是要求用户加 `.gitattributes`，因为那会改别人的仓库；旧版的原始摘要仍然认，不用重新批准。(2) 工具自己写的文件一律用 LF，人也会编辑的文件保留原来的换行。(3) `PowerShell` 在所有系统的 Claude Code hook 里都列上，因为 `.claude/settings.json` 会随仓库共享；Codex 的 hook 没动，改了要用户重新确认。"
+      ],
+      "dead_ends": [
+        "- 2026-12-22 通过派单工具找 Antigravity 时，它以无界面方式运行，第一次读文件的权限请求被自动拒绝，没有产出就结束了。在派单里列出 `allowed_paths` 并要求只读项目内文件后可以继续。",
+        "- 2026-12-22 0.5.0 的 Windows CI 全绿，但漏掉了 Git for Windows 默认的 `core.autocrlf=true`：测试设了 `GIT_CONFIG_NOSYSTEM=1`，把这个默认值屏蔽了。在 Linux 上用 `git clone -c core.autocrlf=true` 就能复现：没动过的克隆被报成“目标被修改”、检查不再自动运行、刚 `approve` 完暂存区检查仍不通过。CRLF 的 pre-commit 脚本 `sh` 读不了，CRLF 的补丁 `git apply` 不认。回归测试见 `tests/test_windows.py` [ev-77073d]。",
+        "- 2026-12-22 0.5.0 的 Windows CI 全绿，但漏掉了 Git for Windows 默认的 `core.autocrlf=true`：测试设了 `GIT_CONFIG_NOSYSTEM=1`，把这个默认值屏蔽了。在 Linux 上用 `git clone -c core.autocrlf=true` 就能复现：没动过的克隆被报成“目标被修改”、检查不再自动运行、刚 `approve` 完暂存区检查仍不通过。CRLF 的 pre-commit 脚本 `sh` 读不了，CRLF 的补丁 `git apply` 不认。回归测试见 `tests/test_windows.py`。"
+      ],
+      "findings": [
+        "- 2026-12-23 Antigravity（gemini-4-neon-high，只读派单，没跑测试）分两轮审阅了这一版，结论是可以推送。第一轮的意见里有三条成立，已修：`file_lock` 等锁超过 1 秒后不再重试 Windows 的短暂拒绝访问；私有存储下 0.5.0 存的信任摘要升级后不认；`doctor` 读带 BOM 的 `HANDOFF.md` 会少算条目。两条没采纳，它复核后同意：`json.loads` 读字节时本来就认 BOM；精简简报某栏放不下时会写明“not shown”，不是悄悄丢掉。"
+      ],
+      "blockers": [
+        "- 2026-12-23 `fix/claude-brief-limit` 已提交（82b8df3、6b84afa），还没推到 GitHub：Antigravity 的派单通道被宿主设成只读，不能提交也不能推送；Claude Code 所在环境没有 GitHub 登录（`git push --dry-run` 要用户名）。需要作者推送，或给其中一个 agent 推送权限。"
+      ],
+      "next": [
+        "- 推送 `fix/claude-brief-limit` 后先看 `windows-latest` CI，全绿再合进 `main`：`tests/test_windows.py` 里有 8 个用例只在 Windows 上跑，这一版也还没在 Windows、macOS 和其他 Python 版本上跑过（目前只有 Linux + Python 3.13：373 个通过 [ev-77073d] [ev-54df36]）。",
+        "- 待作者决定：是否发 0.5.1（版本号没动，更新日志写在 Unreleased）；本仓库的 `.claude/settings.json` 要不要重跑 `shiftnote install claude-code`，好让 Windows 协作者的 `PowerShell` 命令也被记录。"
+      ]
+    },
+    "removed": {
+      "next": [
+        "- 在 Windows 和其他 Python 版本上跑 `fix/claude-brief-limit` 的测试（Linux 上用 Python 3.13 跑过；macOS 由 Codex 独立审查时跑过，作者转告）。"
+      ]
+    }
+  },
+  "checks": {
+    "tests": "unavailable",
+    "lint": "unavailable"
+  },
+  "saved_at": "2026-12-23T07:15:13+00:00"
+}

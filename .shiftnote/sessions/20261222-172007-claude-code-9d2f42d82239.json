@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "key": "20261222-172007-claude-code-9d2f42d82239",
+  "agent": "claude-code",
+  "session_id": "60318ab7-1e6a-4ff2-a8db-07ae3b948c31",
+  "models": [
+    "claude-opus-5-6"
+  ],
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "started_at": "2026-12-22T17:20:07.125+00:00",
+  "last_seen_at": "2026-12-23T05:08:41+00:00",
+  "start_commit": "482079cb2db983eafd4e4c1fab245df7e0ebaeb7",
+  "end_commit": "482079cb2db983eafd4e4c1fab245df7e0ebaeb7",
+  "commits": [],
+  "handoff": {
+    "added": {
+      "decisions": [
+        "- 2026-12-22 Claude Code 简报超过 10,000 字符时改发精简版（最多 8,000），开头给出完整记录的路径并要求先读完；不调用模型，不改原始记录（作者拍板）。按优先级分配篇幅、用户拍板的决策优先保留，是 agent 的选择。改动在 `fix/claude-brief-limit`，未提交。",
+        "- 2026-12-22 只读会话的完整和精简简报共用一份只读说明，只要求阅读、核对、报告（作者拍板）。说明里写明批准计划后限制结束，因为 SessionStart 不会重跑，否则之后的交接会被跳过（agent 提出）。",
+        "- 2026-12-22 `SHIFTNOTE_READ_ONLY=1` 时 `shiftnote save` 在跑检查和写入前拒绝，退出码 2（作者建议）。其他会写入的命令这轮没加保护。"
+      ],
+      "dead_ends": [
+        "- 2026-12-22 精简目标时按“有没有正文”过滤标题，会丢掉用标题写的目标；全部保留又会把没填的模板当成目标。现在只有全文都是模板自带标题时才算空。"
+      ],
+      "next": [
+        "- 在真实 Claude Code 新会话里验证：长记录的精简简报、Plan 模式的只读说明、批准计划后能否恢复正常交接。",
+        "- 在 Windows 和其他 Python 版本上跑 `fix/claude-brief-limit` 的测试（Linux 上用 Python 3.13 跑过；macOS 由 Codex 独立审查时跑过，作者转告）。",
+        "- 待定：`run`、`rerun`、`check`、`brief`、`approve` 是否也遵守 `SHIFTNOTE_READ_ONLY=1`；只读会话里 `.shiftnote/` 编辑被拒的提示是否改成只读措辞。",
+        "- 待解决（作者提出）：Plan 模式转为可写后，如果第一次操作就是修改 `HANDOFF.md`，第一条决策可能缺少作者归属。旧版本也有这个问题，留待后续处理。"
+      ]
+    },
+    "removed": {}
+  },
+  "checks": null
+}

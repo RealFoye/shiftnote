@@ -1,23 +1,38 @@
 {
   "version": 1,
-  "saved_at": "2026-12-17T17:57:18+00:00",
-  "session": "20261217-162214-claude-code-8218dba905d2",
-  "commit": "3889d531fd0e79179496bd494c9efe0bad0f809d",
-  "tree": "1bd589ebb660c4c2f2346edd356b095e68474b93",
+  "revision": 5,
+  "saved_at": "2026-12-23T07:15:13+00:00",
+  "session": "20261223-065558-claude-code-bb7de40da1c6",
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "commit": "6b84afa0fd58349df093fa872664f36b0a52a98b",
+  "tree": "f3443a91f8d44d149011f4664367850579c9fa18",
   "dirty": false,
-  "handoff_sha256": "sha256:761196edd080cd9ac6e2a443e80ebc8a6a76c92fc35c0320d2d165d677e10087",
+  "handoff_sha256": "sha256:f160ab9851dc87c2f6c5563ad708253e82da93b905bf23690c61d8a9d6ab4ca7",
   "checks": {
     "tests": {
       "run": ".venv/bin/python -m pytest -q",
-      "status": "pass",
-      "exit_code": 0,
-      "duration": 41.59
+      "status": "unavailable",
+      "exit_code": 127,
+      "duration": 0.0,
+      "reason": "command not found in this environment",
+      "runtime": {
+        "os": "linux",
+        "label": "linux"
+      }
     },
     "lint": {
       "run": ".venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
-      "status": "pass",
-      "exit_code": 0,
-      "duration": 0.05
+      "status": "unavailable",
+      "exit_code": 126,
+      "duration": 0.0,
+      "reason": "command cannot execute in this environment",
+      "runtime": {
+        "os": "linux",
+        "label": "linux"
+      }
     }
   }
 }
