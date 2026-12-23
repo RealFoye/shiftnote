@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "revision": 6,
-  "saved_at": "2026-12-23T08:10:09+00:00",
+  "revision": 7,
+  "saved_at": "2026-12-23T12:21:00+00:00",
   "session": "20261223-073931-claude-code-85c23c8c2387",
   "runtime": {
     "os": "linux",
     "label": "linux"
   },
-  "commit": "ade91ee842234916c5beb74641d3907957522088",
-  "tree": "8f0209fc6baa33fc4ae691b08f5fadf9d4fbafc1",
-  "dirty": false,
-  "handoff_sha256": "sha256:1b7fd03200c21e06bbb3464f13d6dc8cf4f9435190a331bf543a32f459b1043a",
+  "commit": "400af9e301addb1e8de4e2997ebc2811b3401788",
+  "tree": "b98bbd7c6273d363fc7d37177c0538e4bef98d72",
+  "dirty": true,
+  "handoff_sha256": "sha256:cdcc4cf153cb154d134855c75f1994d409a89aa72b9814d6581c8458a0c5d27e",
   "checks": {
     "tests": {
       "run": ".venv/bin/python -m pytest -q",
@@ -27,7 +27,7 @@
       "run": ".venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests",
       "status": "unavailable",
       "exit_code": 126,
-      "duration": 0.01,
+      "duration": 0.0,
       "reason": "command cannot execute in this environment",
       "runtime": {
         "os": "linux",

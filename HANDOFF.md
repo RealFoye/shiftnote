@@ -22,8 +22,9 @@
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
 - 在真实 Claude Code 新会话里验证：长记录的精简简报、Plan 模式的只读说明、批准计划后能否恢复正常交接。
-- 待作者决定：把 `fix/claude-brief-limit` 合进 `main`。CI 已全绿，`main` 还停在 482079c（0.5.0）。真实 Windows 客户端里的 hook 仍没验证过。
-- 待作者决定：是否发 0.5.1（版本号没动，更新日志写在 Unreleased）；本仓库的 `.claude/settings.json` 要不要重跑 `shiftnote install claude-code`，好让 Windows 协作者的 `PowerShell` 命令也被记录。
+- 0.5.1 发布：本地 `main` 已快进合并并改好版本号，Linux + Python 3.13 上 373 个通过、8 个跳过 [ev-c2a964]。还要依次做：macOS 上跑干净安装检查（README 写了这一项）、推送 `main`、等 CI 全绿、打 `v0.5.1` 标签并推送、确认 PyPI 和 GitHub Release。标签一推就会上传 PyPI，同一个版本号不能重传，所以 CI 没全绿不要打标签。
+- 真实 Windows 客户端（Claude Code、Codex、Antigravity）里的 hook 仍没验证过，要等有 Windows 电脑的人来试。
+- 待作者决定：本仓库的 `.claude/settings.json` 要不要重跑 `shiftnote install claude-code`，好让 Windows 协作者的 `PowerShell` 命令也被记录。
 - 待定：`run`、`rerun`、`check`、`brief`、`approve` 是否也遵守 `SHIFTNOTE_READ_ONLY=1`；只读会话里 `.shiftnote/` 编辑被拒的提示是否改成只读措辞。
 - 待解决（作者提出）：Plan 模式转为可写后，如果第一次操作就是修改 `HANDOFF.md`，第一条决策可能缺少作者归属。旧版本也有这个问题，留待后续处理。
 
@@ -86,6 +87,7 @@
 - 2026-12-22 `SHIFTNOTE_READ_ONLY=1` 时 `shiftnote save` 在跑检查和写入前拒绝，退出码 2（作者建议）。其他会写入的命令这轮没加保护。
 - 2026-12-22 作者睡前交代：让 Antigravity 审阅最新版本，没有问题就由它推到 GitHub；它的意见要核实，真有问题才改，不要陷入无限循环；顺带把 Windows 修到和其他系统功能一致（作者没有 Windows 机器）。用户拍板。agent 据此和 Antigravity 约定最多两轮审阅。
 - 2026-12-22 Windows 对齐的几处取舍，都是 agent 决定：(1) 文本文件的摘要忽略 CRLF/LF 差别，而不是要求用户加 `.gitattributes`，因为那会改别人的仓库；旧版的原始摘要仍然认，不用重新批准。(2) 工具自己写的文件一律用 LF，人也会编辑的文件保留原来的换行。(3) `PowerShell` 在所有系统的 Claude Code hook 里都列上，因为 `.claude/settings.json` 会随仓库共享；Codex 的 hook 没动，改了要用户重新确认。
+- 2026-12-23 把 `fix/claude-brief-limit` 合进 `main` 并发布 0.5.1。用户拍板（“合并并发 0.5.1”），采纳了 agent 的建议。理由：0.5.0 在 Windows 上有误报和漏记命令的问题，从 PyPI 安装的人拿到的还是那一版。顺序由 agent 定：先等 `main` 的 CI 全绿再打标签，因为 PyPI 的版本号不能重传。
 
 ## 否决的方案
 

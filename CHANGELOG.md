@@ -2,7 +2,7 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.1 (2026-12-23)
 
 ### Long briefs for Claude Code
 

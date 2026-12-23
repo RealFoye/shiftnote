@@ -70,10 +70,11 @@ Global hooks find shiftnote only on the PATH (verify with `sh -c 'command -v shi
 installing into the project's `.venv` also works (`.venv/bin/pip install shiftnote` on macOS/Linux, `.venv\Scripts\pip install shiftnote` on Windows); POSIX shared hooks look for
 `.venv/bin/shiftnote` when it isn't on the PATH, and on Windows `.venv\Scripts\shiftnote.exe` is detected by `doctor` while hooks invoke `shiftnote` from PATH (or `--local`).
 
-**Success:** `shiftnote --version` prints `0.5.0` or newer, and `shiftnote install --help` mentions `--global`,
+**Success:** `shiftnote --version` prints `0.5.1` or newer, and `shiftnote install --help` mentions `--global`,
 `--storage`, and `--dry-run` (global hooks need `0.3.0+`; `--storage private`, `--dry-run`, `--add-folder`,
-`doctor --agent`, and safe single-agent removal need `0.4.0+`; native Windows hooks need `0.5.0+`). If a needed
-flag or version is missing, upgrade or install from GitHub instead, replacing `shiftnote` with
+`doctor --agent`, and safe single-agent removal need `0.4.0+`; native Windows hooks need `0.5.0+`, and recording
+Claude Code's `PowerShell` commands needs `0.5.1+`). If a needed flag or version is missing, upgrade or install from
+GitHub instead, replacing `shiftnote` with
 `git+https://github.com/RealFoye/shiftnote` in the command you used (with pipx, add `--force`).
 
 **If it fails:**

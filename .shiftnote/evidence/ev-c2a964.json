@@ -1,0 +1,29 @@
+{
+  "id": "ev-c2a964",
+  "command": "/tmp/claude-1000/s/944211095016/scratchpad/venv/bin/python -m pytest -q",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 18%]\n........................................................................ [ 37%]\n........................................................................ [ 56%]\n........................................................................ [ 75%]\n........................................................................ [ 94%]\n...ssssssss..........                                                    [100%]\n373 passed, 8 skipped in 37.31s",
+  "recorded_at": "2026-12-23T12:20:44+00:00",
+  "commit": "400af9e301addb1e8de4e2997ebc2811b3401788",
+  "tree": "6ffff71f1f79ca8bcfc273021eba21c873240754",
+  "agent": "claude-code",
+  "model": "claude-opus-5-6",
+  "session": "20261223-073931-claude-code-85c23c8c2387",
+  "source": "shiftnote run",
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "duration": 37.45,
+  "cwd": ".",
+  "dirty": true,
+  "patch": ".shiftnote/evidence/ev-c2a964.patch",
+  "changed_files": [
+    "CHANGELOG.md",
+    "README.md",
+    "README.zh-CN.md",
+    "docs/AGENT_START.md",
+    "pyproject.toml",
+    "src/shiftnote/__init__.py"
+  ]
+}

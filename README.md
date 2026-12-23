@@ -308,7 +308,7 @@ Checks before pushing or releasing:
 - **Changelog.** Each version's changes are listed in [CHANGELOG.md](https://github.com/RealFoye/shiftnote/blob/main/CHANGELOG.md).
 - **CI.** GitHub Actions runs the tests and lint on every push and pull request (`.github/workflows/test.yml`).
 
-Passed for 0.5.0: CI on Ubuntu (`ubuntu-latest`) and Windows (`windows-latest`) with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS. Pushes run CI on Ubuntu and Windows: GitHub often has no macOS runner to spare, and a job that never gets one fails the run. macOS CI runs when started by hand (the `test-macos` workflow), and the clean install check runs on macOS before each release. **Windows note:** Windows CI passes all automated tests, while end-to-end verification inside real Windows agent apps (Claude Code, Codex, Antigravity) is still pending.
+Passed for 0.5.1: CI on Ubuntu (`ubuntu-latest`) and Windows (`windows-latest`) with Python 3.11, 3.12, 3.13, 3.14 and 3.15, and the clean install check on macOS. Pushes run CI on Ubuntu and Windows: GitHub often has no macOS runner to spare, and a job that never gets one fails the run. macOS CI runs when started by hand (the `test-macos` workflow), and the clean install check runs on macOS before each release. **Windows note:** Windows CI passes all automated tests, while end-to-end verification inside real Windows agent apps (Claude Code, Codex, Antigravity) is still pending.
 
 ## License
 
