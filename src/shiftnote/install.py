@@ -27,7 +27,7 @@ from .user import (
     trust_config,
     write_user_config,
 )
-from .util import write_text_atomic
+from .util import newline_of, write_text, write_text_atomic
 
 GIT_HOOK_MARK = "# shiftnote pre-commit hook"
 ANTIGRAVITY_KEY = "shiftnote"
@@ -126,14 +126,15 @@ def claude_code_hooks(cmd: str | None, *, windows: bool | None = None) -> dict[s
             }
         ],
         # Edits fire too, so a handoff change is credited to the session that made it straight away.
+        # PowerShell is a tool of its own on Windows. It is listed on every OS: teammates share this file.
         "PostToolUse": [
             {
-                "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+                "matcher": "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit",
                 "hooks": [_handler(cmd, a, "post-tool-use", 60, windows=windows)],
             }
         ],
         "PostToolUseFailure": [
-            {"matcher": "Bash", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60, windows=windows)]}
+            {"matcher": "Bash|PowerShell", "hooks": [_handler(cmd, a, "post-tool-use-failure", 60, windows=windows)]}
         ],
         "Stop": [{"hooks": [_handler(cmd, a, "stop", 900, windows=windows)]}],
         # The turn ended on an API error such as a usage limit: note it for the next session's brief.
@@ -214,7 +215,7 @@ def _load(path: Path, rel: str) -> dict:
     if not path.is_file():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
     except json.JSONDecodeError as exc:
         raise ValueError(f"{rel} is not valid JSON ({exc}); fix it first, nothing was changed") from exc
     if not isinstance(data, dict):
@@ -223,7 +224,7 @@ def _load(path: Path, rel: str) -> dict:
 
 
 def _dump(path: Path, data: dict) -> None:
-    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", newline=newline_of(path))
 
 
 def _nested(root: Path, rel: str, ours: dict[str, list[dict]]) -> None:
@@ -279,7 +280,7 @@ def install_claude_code(root: Path, *, local: bool = False) -> list[str]:
     claude_md = root / "CLAUDE.md"
     text = claude_md.read_text(encoding="utf-8") if claude_md.is_file() else ""
     if "@AGENTS.md" not in text:
-        claude_md.write_text((text.rstrip() + "\n\n" if text.strip() else "") + "@AGENTS.md\n", encoding="utf-8")
+        write_text(claude_md, (text.rstrip() + "\n\n" if text.strip() else "") + "@AGENTS.md\n")
         done.append(f"{'added @AGENTS.md to' if text else 'created'} CLAUDE.md")
     return done
 
@@ -315,7 +316,7 @@ def install_git_hook(root: Path) -> list[str]:
             "  shiftnote check --staged || exit 1",
         ]
     hooks_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(GIT_HOOK, encoding="utf-8")
+    path.write_text(GIT_HOOK, encoding="utf-8", newline="\n")  # sh can't read a script with CRLF line endings
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return [f"wrote {path}"]
 

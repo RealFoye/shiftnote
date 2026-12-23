@@ -235,9 +235,24 @@ def _command_string(parts: list[str]) -> str:
         parts = parts[1:]
     if len(parts) == 1:
         return parts[0]  # a single argument is taken as a shell string: shiftnote run "pytest -q | tail"
-    if os.name == "nt":
-        return subprocess.list2cmdline(parts)
-    return shlex.join(parts)
+    return _cmd_exe_join(parts) if os.name == "nt" else shlex.join(parts)
+
+
+def _cmd_exe_join(parts: list[str]) -> str:
+    """Arguments as one cmd.exe line that passes them on unchanged, as ``shlex.join`` does for sh.
+
+    ``list2cmdline`` quotes for the program but not for cmd.exe, which would take the ``>`` in ``print(1>2)`` as a
+    redirect. cmd.exe also can't start ``.venv/Scripts/python``: it reads the slashes as options.
+    """
+    if not parts:
+        return ""
+    line = subprocess.list2cmdline([parts[0].replace("/", "\\"), *parts[1:]])
+    out, quoted = [], False
+    for char in line:
+        if char == '"':
+            quoted = not quoted  # cmd.exe doesn't know \" as an escape, so every quote counts
+        out.append("^" + char if char in "&|<>^" and not quoted else char)
+    return "".join(out)
 
 
 def cmd_run(root: Path, parts: list[str], ident: Identity | None) -> int:

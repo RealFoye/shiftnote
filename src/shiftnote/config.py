@@ -70,7 +70,7 @@ def load_config(root: Path) -> Config:
     path = root / CONFIG_PATH
     if not path.is_file():
         return Config()
-    return parse_config(path.read_text(encoding="utf-8"))
+    return parse_config(path.read_text(encoding="utf-8-sig"))
 
 
 def parse_config(text: str) -> Config:

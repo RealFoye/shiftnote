@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .util import native_path
+
 EVENTS = ("session-start", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop", "stop-failure")
 
 
@@ -232,7 +234,7 @@ class ClaudeCode(Adapter):
         inp = HookInput(
             agent=self.name,
             event=event,
-            cwd=Path(payload["cwd"]) if _str(payload.get("cwd")) else None,
+            cwd=native_path(payload["cwd"]) if _str(payload.get("cwd")) else None,
             session_id=_str(payload.get("session_id")),
             model=_str(payload.get("model")),
             transcript_path=_str(payload.get("transcript_path")),
@@ -247,7 +249,7 @@ class ClaudeCode(Adapter):
         if tool in self.edit_tools:
             inp.tool_kind = "edit"
             inp.paths = [p for p in (_str(args.get("file_path")), _str(args.get("notebook_path"))) if p]
-        elif tool == "Bash":
+        elif tool in ("Bash", "PowerShell"):
             inp.tool_kind, inp.command = "shell", _str(args.get("command"))
             if event == "post-tool-use":
                 inp.exit_code, inp.output = 0, _text(payload.get("tool_response"))
@@ -268,7 +270,7 @@ class Codex(Adapter):
         inp = HookInput(
             agent=self.name,
             event=event,
-            cwd=Path(payload["cwd"]) if _str(payload.get("cwd")) else None,
+            cwd=native_path(payload["cwd"]) if _str(payload.get("cwd")) else None,
             session_id=_str(payload.get("session_id")),
             model=_str(payload.get("model")),
             transcript_path=_str(payload.get("transcript_path")),
@@ -305,7 +307,7 @@ class Antigravity(Adapter):
         inp = HookInput(
             agent=self.name,
             event=event,
-            cwd=Path(cwd) if cwd else None,
+            cwd=native_path(cwd) if cwd else None,
             session_id=_str(payload.get("conversationId")),
             model=_str(payload.get("modelName")),
             transcript_path=_str(payload.get("transcriptPath")),

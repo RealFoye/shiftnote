@@ -451,7 +451,7 @@ def build_brief(
 
     out += ["", _goals_heading(goal_diff)]
     goals_path = root / GOALS_PATH
-    goals = goals_path.read_text(encoding="utf-8") if goals_path.is_file() else None
+    goals = goals_path.read_text(encoding="utf-8-sig") if goals_path.is_file() else None
     out.append("(no GOALS.md)" if goals is None else handoff.clip(handoff.strip_comments(goals), GOALS_MAX_LINES))
 
     if status:

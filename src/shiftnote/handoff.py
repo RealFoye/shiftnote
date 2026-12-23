@@ -95,7 +95,7 @@ def cited(text: str) -> list[str]:
 
 def read(root: Path) -> str:
     path = root / HANDOFF_PATH
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+    return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
 
 
 def read_at(root: Path, commit: str | None) -> str:

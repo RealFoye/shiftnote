@@ -14,8 +14,8 @@ from pathlib import Path
 
 from . import gitutil
 from .config import APPROVALS_LOG, APPROVED_PATH, CONFIG_PATH, GOALS_PATH, STATE_DIR, Config
-from .user import config_file_hash, local_storage_mode, trust_config, trusted_config_hash
-from .util import now_iso, sha256
+from .user import config_trusted, local_storage_mode, trust_config
+from .util import digest_matches, now_iso, text_digest, write_text_atomic
 
 ALWAYS_GOALS = (GOALS_PATH, CONFIG_PATH)
 
@@ -28,16 +28,16 @@ def is_goal_path(rel: str, cfg: Config) -> bool:
     return any(fnmatch.fnmatchcase(rel, pattern) for pattern in cfg.protect)
 
 
-def current_goal_files(root: Path, cfg: Config, *, staged: bool = False) -> dict[str, str]:
-    """Hash of every goal-layer file, read from the index if ``staged`` else from disk."""
-    hashes: dict[str, str] = {}
+def current_goal_files(root: Path, cfg: Config, *, staged: bool = False) -> dict[str, bytes]:
+    """Content of every goal-layer file, read from the index if ``staged`` else from disk."""
+    files: dict[str, bytes] = {}
     for rel in gitutil.list_files(root, staged=staged):
         if not is_goal_path(rel, cfg):
             continue
         data = gitutil.read_staged(root, rel) if staged else (root / rel).read_bytes()
         if data is not None:
-            hashes[rel] = sha256(data)
-    return hashes
+            files[rel] = data
+    return files
 
 
 def load_approved(root: Path, *, staged: bool = False) -> tuple[dict | None, bool]:
@@ -131,10 +131,7 @@ def checks_trusted_for_repo(
     record, unreadable = load_approved(root)
     if record is None and not unreadable:
         if strict and cfg.checks:
-            current_hash = config_file_hash(root)
-            if current_hash and trusted_config_hash(root) == current_hash:
-                return True, None
-            return False, None
+            return config_trusted(root), None
         return True, None
     diff = diff_goals(root, cfg)
     trusted = checks_trusted(cfg, diff, require_approval=strict)
@@ -152,7 +149,7 @@ def diff_goals(root: Path, cfg: Config, *, staged: bool = False) -> GoalDiff:
     return GoalDiff(
         approved=True,
         added=sorted(set(current) - set(approved)),
-        modified=sorted(p for p in current if p in approved and approved[p] != current[p]),
+        modified=sorted(p for p in current if p in approved and not digest_matches(current[p], approved[p])),
         deleted=[p for p in removed if p not in present],
         unprotected=[p for p in removed if p in present],
         approved_at=record.get("approved_at"),
@@ -170,10 +167,9 @@ def approve(root: Path, cfg: Config, reason: str, *, by: str) -> GoalDiff | None
         "version": 1,
         "approved_at": stamp,
         "by": by,
-        "files": dict(sorted(current_goal_files(root, cfg).items())),
+        "files": {rel: text_digest(data) for rel, data in sorted(current_goal_files(root, cfg).items())},
     }
-    (root / APPROVED_PATH).parent.mkdir(parents=True, exist_ok=True)
-    (root / APPROVED_PATH).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(root / APPROVED_PATH, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     entry = {
         "approved_at": stamp,
         "by": by,
@@ -183,7 +179,7 @@ def approve(root: Path, cfg: Config, reason: str, *, by: str) -> GoalDiff | None
         "deleted": diff.deleted,
         "unprotected": diff.unprotected,
     }
-    with (root / APPROVALS_LOG).open("a", encoding="utf-8") as fh:
+    with (root / APPROVALS_LOG).open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     trust_config(root)
     return diff

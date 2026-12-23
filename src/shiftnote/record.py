@@ -17,7 +17,7 @@ from . import gitutil
 from .checks import CheckResult, run_checks
 from .config import BOOKKEEPING, CONFLICTS_DIR, HANDOFF_PATH, SESSIONS_DIR, STATE_DIR, STATUS_PATH, Config
 from .user import current_runtime, repo_state_dir
-from .util import LockError, file_lock, load_json, now_iso, sha256, write_json
+from .util import LockError, digest_matches, file_lock, load_json, now_iso, sha256, text_digest, write_json
 
 LOCK_TIMEOUT_ENV = "SHIFTNOTE_LOCK_TIMEOUT"
 DEFAULT_LOCK_TIMEOUT = 5.0
@@ -63,7 +63,7 @@ def capture(root: Path) -> WorkState:
 
 def file_hash(root: Path, rel: str) -> str | None:
     path = root / rel
-    return sha256(path.read_bytes()) if path.is_file() else None
+    return text_digest(path.read_bytes()) if path.is_file() else None
 
 
 def load_status(root: Path) -> dict | None:
@@ -129,11 +129,10 @@ def read_fresh_state(
         except OSError:
             raw_handoff = None
         handoff_text = (
-            raw_handoff.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            raw_handoff.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
             if raw_handoff is not None
             else ""
         )
-        handoff_digest = sha256(raw_handoff) if raw_handoff is not None else None
 
         stale_reasons: list[str] = []
         if status_file.is_file() and status is None:
@@ -156,7 +155,9 @@ def read_fresh_state(
             )
 
         saved_hash = (status or {}).get("handoff_sha256")
-        digest_mismatch = isinstance(saved_hash, str) and bool(saved_hash) and handoff_digest != saved_hash
+        digest_mismatch = (
+            isinstance(saved_hash, str) and bool(saved_hash) and not digest_matches(raw_handoff, saved_hash)
+        )
 
         if not stale_reasons and not digest_mismatch:
             return status, handoff_text, None

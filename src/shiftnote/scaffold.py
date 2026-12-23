@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .config import AGENTS_PATH, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, LOCAL_DIR, STATE_DIR
 from .user import trust_config
+from .util import write_text
 
 BLOCK_START = "<!-- shiftnote:start -->"
 BLOCK_END = "<!-- shiftnote:end -->"
@@ -271,7 +272,7 @@ def _write_new(root: Path, rel: str, content: str, done: list[str]) -> None:
         done.append(f"kept existing {rel}")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_text(content, encoding="utf-8", newline="\n")
     done.append(f"created {rel}")
 
 
@@ -284,10 +285,7 @@ def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
     existing = ignore.read_text(encoding="utf-8") if ignore.is_file() else ""
     if ignore_line not in existing.split():
         ignore.parent.mkdir(parents=True, exist_ok=True)
-        ignore.write_text(
-            existing + ("" if not existing or existing.endswith("\n") else "\n") + ignore_line + "\n",
-            encoding="utf-8",
-        )
+        write_text(ignore, existing + ("" if not existing or existing.endswith("\n") else "\n") + ignore_line + "\n")
         done.append(f"{'updated' if existing else 'created'} {STATE_DIR}/.gitignore")
     _write_new(root, GOALS_PATH, GOALS[lang], done)
     _write_new(root, HANDOFF_PATH, HANDOFF[lang], done)
@@ -296,7 +294,7 @@ def init(root: Path, lang: str = "en", *, auto: bool = False) -> list[str]:
     before = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     after = upsert_block(before, AGENTS_BLOCK[lang])
     if after != before:
-        agents.write_text(after, encoding="utf-8")
+        write_text(agents, after)
         done.append(f"{'updated' if before else 'created'} {AGENTS_PATH} (handoff protocol block)")
     else:
         done.append(f"kept {AGENTS_PATH} (protocol block already current)")

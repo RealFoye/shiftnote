@@ -13,12 +13,16 @@ from pathlib import Path
 
 from .config import Check, Config
 from .user import current_runtime
+from .util import decode_output
 
 TAIL_LINES = 20
 _UNAVAILABLE_RE = re.compile(
     r"(?i)(?:exec format error|cannot execute binary file|bad interpreter|command not found|"
     r"is not recognized as an internal or external command|not recognized as the name of a cmdlet|"
-    r"the system cannot find the (?:file|path) specified)"
+    r"the system cannot find the (?:file|path) specified|"
+    # The same messages on Chinese Windows, where cmd.exe and PowerShell are localized.
+    r"不是内部或外部命令|不是內部或外部命令|系统找不到指定的(?:文件|路径)|系統找不到指定的(?:檔案|路徑)|"
+    r"项识别为 cmdlet|詞彙是否為 cmdlet)"
 )
 
 
@@ -119,7 +123,7 @@ def run_check(root: Path, check: Check) -> CheckResult:
         _kill(proc, posix)
         out, _ = proc.communicate()
         status, code = "timeout", None
-    text = (out or b"").decode(errors="replace").rstrip()
+    text = decode_output(out or b"").rstrip()
     tail = "\n".join(text.splitlines()[-TAIL_LINES:])
     if status == "fail":
         why = _unavailable_reason(code, tail)

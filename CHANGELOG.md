@@ -28,6 +28,34 @@ All notable changes to shiftnote are listed here. Versions follow [Semantic Vers
 - `shiftnote save` is refused with exit code 2 when `SHIFTNOTE_READ_ONLY=1` is set, before any check runs or
   anything is written.
 
+### Windows
+
+Fixes for things that worked on macOS and Linux but not on Windows. They are covered by tests; real Windows agent
+clients are still unverified.
+
+- Fixed false alarms in clones made with Git for Windows, which converts text files to CRLF by default. Untouched
+  goals were reported as changed, so checks stopped running by themselves; `HANDOFF.md` was reported as not matching
+  the last save; and with the goal lock on, the pre-commit check refused commits right after `shiftnote approve`.
+  Digests now ignore the difference between CRLF and LF. Digests saved by earlier versions still match.
+- shiftnote now writes its files with LF on every OS. With CRLF, sh could not read the git pre-commit hook, evidence
+  patches did not apply, and the session name passed to Claude Code's shell ended in a stray character. Files that
+  people edit (`AGENTS.md`, `CLAUDE.md`, agent settings) keep the line endings they have.
+- Commands run with Claude Code's `PowerShell` tool are recorded. They were missed, because its hooks matched only
+  `Bash`.
+- `shiftnote run -- <command>` passes arguments with `&`, `|`, `<`, `>` or `^` on unchanged through cmd.exe, and can
+  start programs written with forward slashes, such as `.venv/Scripts/python`.
+- Output in the system code page (such as GBK) is recorded readably, and a missing command is reported as unavailable
+  instead of failed on Chinese Windows too.
+- Global hooks understand Git Bash paths (`/c/Users/...`) and `Set-Location`, so work done from a folder above the
+  project is credited to it.
+- A file that another process has open for a moment no longer makes a save or a lock fail.
+- A byte order mark, which Windows PowerShell 5.1 adds, is ignored in the config, handoff, goals, agent settings and
+  hook input.
+
+After upgrading, run `shiftnote install claude-code` or `shiftnote install --global` again to record `PowerShell`
+commands, and on Windows `shiftnote install git-hook` if you use the goal lock. `shiftnote doctor` points out a
+pre-commit hook with CRLF line endings.
+
 ## 0.5.0 (2026-12-22)
 
 Native Windows compatibility (tested in `windows-latest` CI across Python 3.11–3.15; real Windows agent client verification pending) and Windows setup guidance for coding agents.

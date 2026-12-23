@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .config import CONFIG_PATH, LOCAL_DIR
-from .util import load_json, now_iso, sha256, write_json, write_text_atomic
+from .util import digest_matches, load_json, now_iso, sha256, text_digest, write_json, write_text_atomic
 
 SCOPE_ENV = "SHIFTNOTE_HOOK_SCOPE"  # "global" in the hooks `shiftnote install --global` writes
 STORAGE_ENV = "SHIFTNOTE_LOCAL_STORAGE"  # "repo" (default) or "private" (per-machine state dir)
@@ -81,7 +81,7 @@ def load_user_config(path: Path | None = None) -> UserConfig | None:
         return None
     problems: list[str] = []
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         return UserConfig(problems=[f"{path} is not valid TOML: {exc}"])
     table = data.get("global") if isinstance(data.get("global"), dict) else {}
@@ -327,7 +327,7 @@ def _trusted_config_path(root: Path) -> Path:
 def config_file_hash(root: Path) -> str | None:
     path = root / CONFIG_PATH
     try:
-        return sha256(path.read_bytes()) if path.is_file() else None
+        return text_digest(path.read_bytes()) if path.is_file() else None
     except OSError:
         return None
 
@@ -337,6 +337,15 @@ def trusted_config_hash(root: Path) -> str | None:
     data = load_json(_trusted_config_path(root)) or {}
     val = data.get("config_sha256")
     return val if isinstance(val, str) and val else None
+
+
+def config_trusted(root: Path) -> bool:
+    """Whether the current .shiftnote/config.toml is the one last trusted on this machine."""
+    path = root / CONFIG_PATH
+    try:
+        return digest_matches(path.read_bytes() if path.is_file() else None, trusted_config_hash(root))
+    except OSError:
+        return False
 
 
 def trust_config(root: Path, digest: str | None = None) -> None:

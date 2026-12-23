@@ -236,7 +236,7 @@ def _handoff_readability(root: Path) -> list[Finding]:
         found.append(Finding("warn", f"handoff: {HANDOFF_PATH} is missing", "shiftnote init"))
     else:
         try:
-            text = handoff_file.read_text(encoding="utf-8")
+            text = handoff_file.read_text(encoding="utf-8-sig")
             sections = handoff.all_entries(text)
             total = sum(len(items) for items in sections.values())
             found.append(Finding("ok", f"handoff: {HANDOFF_PATH} is readable ({total} entry/entries across sections)"))
@@ -383,6 +383,9 @@ def diagnose(root: Path | None, *, initialized: bool = True, agent: str | None =
         hook = (hooks_dir if hooks_dir.is_absolute() else root / hooks_dir) / "pre-commit"
         if not (hook.is_file() and "shiftnote" in hook.read_text(encoding="utf-8", errors="replace")):
             findings.append(Finding("warn", "goal lock is on but the git pre-commit check is not installed",
+                                    "shiftnote install git-hook"))  # fmt: skip
+        elif b"\r\n" in hook.read_bytes():  # as 0.5.0 wrote it on Windows
+            findings.append(Finding("warn", "the git pre-commit check has CRLF line endings, which sh can't read",
                                     "shiftnote install git-hook"))  # fmt: skip
     return findings
 

@@ -27,7 +27,7 @@ from . import gitutil, handoff
 from .config import BOOKKEEPING, EVIDENCE_DIR
 from .record import capture, work_changes
 from .user import current_runtime, local_dir
-from .util import load_json, now_iso, redact, tail, write_json, write_text_atomic
+from .util import decode_output, load_json, now_iso, redact, tail, write_json, write_text_atomic
 
 MAX_PATCH_BYTES = 256 * 1024
 
@@ -240,7 +240,7 @@ def run_and_record(
     for raw in proc.stdout:
         sys.stdout.buffer.write(raw)
         sys.stdout.flush()
-        lines.append(raw.decode(errors="replace"))
+        lines.append(decode_output(raw))
     code = proc.wait()
     rec = _base(cur, root, command=command, exit_code=code, output="".join(lines), source=source, state=state)
     rec["duration"] = round(time.monotonic() - started, 2)

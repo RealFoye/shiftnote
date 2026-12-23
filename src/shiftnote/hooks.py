@@ -43,7 +43,7 @@ from .user import (
     repo_state_dir,
     session_roots,
 )
-from .util import LockError, ensure_utf8_stdio, is_interactive_tty, now_iso, sha256
+from .util import LockError, ensure_utf8_stdio, is_interactive_tty, native_path, now_iso, sha256
 
 ALLOW_GOAL_EDITS_ENV = "SHIFTNOTE_ALLOW_GOAL_EDITS"
 READ_ONLY_ENV = "SHIFTNOTE_READ_ONLY"
@@ -57,7 +57,7 @@ def guard(root: Path, cfg: Config, inp: HookInput) -> str | None:
     if inp.tool_kind != "edit" or os.environ.get(ALLOW_GOAL_EDITS_ENV) == "1":
         return None
     for raw in inp.paths:
-        path = Path(raw)
+        path = native_path(raw)
         if not path.is_absolute():
             path = (inp.cwd or root) / path
         try:
@@ -385,11 +385,14 @@ def _projects_below(folder: Path, user: UserConfig) -> list[Path]:
     return [p for p in children if (p / ".git").exists() and is_initialized(p) and in_scope(p, user)]
 
 
-_CD = re.compile(r"""^\s*cd(?:\s+/d)?\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""", re.I)
+_CD = re.compile(
+    r"""^\s*(?:cd|chdir|sl|set-location)(?:\s+(?:/d|-(?:literal)?path))?\s+('[^']*'|"[^"]*"|[^\s;&]+)\s*(?:&&|;)""",
+    re.I,
+)
 
 
 def _command_dir(command: str, where: Path) -> Path | None:
-    """The folder a shell command works in, when it starts with `cd <dir> &&` (or `cd /d <dir> &&` on Windows)."""
+    """The folder a shell command works in, when it starts with `cd <dir> &&`, or a cmd or PowerShell equivalent."""
     match = _CD.match(command)
     if not match:
         return None
@@ -398,7 +401,7 @@ def _command_dir(command: str, where: Path) -> Path | None:
         raw = raw[1:-1]
     if not raw:
         return None
-    target = Path(os.path.expanduser(raw))
+    target = native_path(os.path.expanduser(raw))
     return target if target.is_absolute() else where / target
 
 
@@ -457,7 +460,7 @@ def _above(adapter: Adapter, inp: HookInput, payload: dict, where: Path, user: U
     targets: list[Path] = []
     workdir = None
     if inp.tool_kind == "edit":
-        targets = [Path(p) if Path(p).is_absolute() else where / p for p in inp.paths]
+        targets = [where / native_path(p) for p in inp.paths]
     elif inp.tool_kind == "shell" and inp.command and not is_trivial(inp.command):
         workdir = _command_dir(inp.command, where)
         if workdir is not None:
@@ -510,7 +513,7 @@ def _export_session(cur: dict) -> None:
     if not env_file:
         return
     try:
-        with open(env_file, "a", encoding="utf-8") as fh:
+        with open(env_file, "a", encoding="utf-8", newline="\n") as fh:  # a \r would end up in the value
             fh.write(f"export {SESSION_ENV}={cur['key']}\n")
     except OSError:
         pass
@@ -519,6 +522,7 @@ def _export_session(cur: dict) -> None:
 def run_hook(agent: str, event: str, stdin_text: str, *, scope: str = "project") -> str | None:
     """Handle one hook call. Returns the JSON to print, if any."""
     try:
+        stdin_text = stdin_text.lstrip("\ufeff")  # PowerShell can add a byte order mark
         payload = json.loads(stdin_text) if stdin_text.strip() else {}
     except json.JSONDecodeError:
         payload = {}
