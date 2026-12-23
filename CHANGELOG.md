@@ -2,6 +2,32 @@
 
 All notable changes to shiftnote are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Long briefs for Claude Code
+
+- Fixed long handoffs not reaching Claude Code. It replaces hook output over 10,000 characters with a file path
+  and a 2,000-character preview, and doesn't ask the agent to read the file. A longer brief is now condensed to at
+  most 8,000 characters. It opens with the paths of the complete record and tells the agent to read it before
+  starting work, then gives each part of the record a share of the space: what needs attention, goals, latest
+  progress, decisions (the user's first), rejected options, dead ends, blockers, next steps, proposals, findings
+  and the latest check results.
+- Nothing is left out silently: shortened entries are marked, headings say how many entries are shown, and each
+  keeps its author and up to four evidence IDs. Lengths are counted in UTF-16 code units, so emoji can't push a
+  brief over the limit.
+- Goals written as headings with no text under them are kept, and evidence that is only on this machine is marked
+  `local only`.
+- In sessions that can write, briefs of up to 10,000 characters, the briefs for Codex and Antigravity, and the
+  output of `shiftnote brief` are unchanged. `HANDOFF.md` and `GOALS.md` are never modified, and no model is called.
+
+### Read-only sessions
+
+- Fixed read-only briefs, for every agent, that asked for writes: updating `HANDOFF.md`, `shiftnote save`,
+  `shiftnote run`, `shiftnote approve`. They now ask only to read, verify and report, and say that this ends when
+  the user ends read-only mode, for example by approving a plan.
+- `shiftnote save` is refused with exit code 2 when `SHIFTNOTE_READ_ONLY=1` is set, before any check runs or
+  anything is written.
+
 ## 0.5.0 (2026-12-22)
 
 Native Windows compatibility (tested in `windows-latest` CI across Python 3.11–3.15; real Windows agent client verification pending) and Windows setup guidance for coding agents.

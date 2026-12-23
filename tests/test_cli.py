@@ -11,6 +11,7 @@ from conftest import (
     git,
     minimal_path,
     toml_str,
+    touch_cmd,
     venv_bin,
     write,
     write_shiftnote_shim,
@@ -83,6 +84,34 @@ def test_save_and_brief_commands(repo):
     assert "checks not re-run" in shiftnote(repo, "save", "--if-needed").stdout
     out = shiftnote(repo, "brief", "--no-run").stdout
     assert out.startswith("# shiftnote brief") and "not re-run here; last save: pass" in out
+
+
+@pytest.mark.parametrize("storage", ["repo", "private"])
+@pytest.mark.parametrize("args", [["save"], ["save", "--if-needed"]])
+def test_save_is_refused_when_the_environment_is_read_only(repo, tmp_path, monkeypatch, storage, args):
+    """Before any check runs or anything is written, in the project, its .git or this machine's own state."""
+    state = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setenv("SHIFTNOTE_LOCAL_STORAGE", storage)
+    config = f'[[check]]\nname = "mark"\nrun = {toml_str(touch_cmd("check_ran.marker"))}\n'
+    write(repo, ".shiftnote/config.toml", config)
+    commit_all(repo, "config")
+    write(repo, "HANDOFF.md", "# Handoff\n\n## Next steps\n\n- not saved yet\n")
+
+    def files():
+        return {str(p): p.read_bytes() for top in (repo, state) for p in top.rglob("*") if p.is_file()}
+
+    before = files()
+    monkeypatch.setenv("SHIFTNOTE_READ_ONLY", "1")
+    refused = shiftnote(repo, *args)
+    assert refused.returncode == 2
+    assert refused.stdout == ""
+    assert "not saved" in refused.stderr and "SHIFTNOTE_READ_ONLY=1" in refused.stderr
+    assert files() == before
+
+    monkeypatch.delenv("SHIFTNOTE_READ_ONLY")
+    assert shiftnote(repo, *args).returncode == 0
+    assert (repo / "check_ran.marker").is_file() and (repo / ".shiftnote/status.json").is_file()
 
 
 def test_commands_need_init(tmp_path):

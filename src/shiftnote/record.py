@@ -108,11 +108,13 @@ def read_fresh_state(
     expected_marker: str | None = None,
     retries: int = 3,
     delay: float = 0.05,
+    read_only: bool = False,
 ) -> tuple[dict | None, str, str | None]:
     """Read status.json and HANDOFF.md with bounded retries when a shared mount cache lags.
 
     Verifies the ``handoff_sha256`` recorded in ``status.json`` against the same read of ``HANDOFF.md``.
-    Returns ``(status, handoff_text, warning)``. ``warning`` is None when consistent.
+    Returns ``(status, handoff_text, warning)``. ``warning`` is None when consistent. ``read_only`` words it for a
+    session that won't edit or save.
     """
     status: dict | None = None
     handoff_text = ""
@@ -166,13 +168,22 @@ def read_fresh_state(
             warning = (
                 "Shared directory cache may be stale after bounded retries ("
                 + "; ".join(parts)
-                + "). Refresh or sync the shared folder before editing or saving to avoid overwriting newer work."
+                + "). "
+                + (
+                    "What you read may be out of date; tell the user."
+                    if read_only
+                    else "Refresh or sync the shared folder before editing or saving to avoid overwriting newer work."
+                )
             )
         else:
             warning = (
                 f"{HANDOFF_PATH} content does not match the digest saved in {STATUS_PATH}; "
                 "this may be a normal unsaved handoff edit or a shared-directory cache delay. "
-                "Verify you see the latest handoff before editing or saving."
+                + (
+                    "Verify you see the latest handoff before relying on it."
+                    if read_only
+                    else "Verify you see the latest handoff before editing or saving."
+                )
             )
         if attempt + 1 < attempts:
             time.sleep(delay)

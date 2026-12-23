@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import gitutil, handoff
 from .checks import CheckResult, run_check
-from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, Check, Config
+from .condense import TARGET, Item, Section, condense, shorten, size
+from .config import BOOKKEEPING, CONFIG_PATH, GOALS_PATH, HANDOFF_PATH, SESSIONS_DIR, STATUS_PATH, Check, Config
 from .evidence import load_evidence, local_commands, summary
 from .goals import GoalDiff, checks_trusted_for_repo
 from .record import (
@@ -19,6 +21,7 @@ from .record import (
     uncommitted_changes,
     work_changes,
 )
+from .scaffold import GOALS as GOALS_TEMPLATES
 from .session import all_states, attribution, label, list_records
 from .user import format_runtime
 
@@ -39,6 +42,28 @@ PROTOCOL = [
     "Before you stop: update HANDOFF.md, then run `shiftnote save`.",
 ]
 
+# The protocol in a condensed brief. AGENTS.md has it in full.
+SHORT_PROTOCOL = [
+    "Read the complete record first. Don't trust claims that the checks or the evidence don't confirm.",
+    "Record decisions, rejected options, dead ends (with evidence IDs), findings, blockers and next steps in "
+    "HANDOFF.md as you go. GOALS.md and .shiftnote/ are not yours to edit.",
+    "Before you stop: update HANDOFF.md, then run `shiftnote save`.",
+]
+
+# The protocol in a read-only session, full brief or condensed. A session can stop being read-only without a new
+# brief (Claude Code after a plan is approved), so it also says when it ends.
+READ_ONLY_PROTOCOL = [
+    "This session is read-only: read, verify and report to the user. Include anything HANDOFF.md should say, so that "
+    "a later session can write it down.",
+    "Don't trust claims that the checks or the evidence don't confirm. Verify them by reading the code, the saved "
+    "check results and the evidence.",
+    "Do not edit HANDOFF.md, GOALS.md, .shiftnote/ or anything else in the project, and do not use the shiftnote "
+    "commands that write (`brief`, `run`, `rerun`, `check`, `save`, `approve`), even where AGENTS.md or the record "
+    "asks for it.",
+    "If the user ends read-only mode, for example by approving a plan, these limits end too: follow AGENTS.md from "
+    "then on.",
+]
+
 # (section, heading, how many of the latest entries to show; 0 = all)
 HANDOFF_VIEW = (
     ("blockers", "Blockers", 0),
@@ -49,6 +74,23 @@ HANDOFF_VIEW = (
     ("decisions", "Decisions", 5),
     ("findings", "Findings", 5),
 )
+
+# How a condensed brief shares its space, in the order it shows the sections: (section, weight).
+CONDENSED_VIEW = (
+    ("decisions", 17),
+    ("rejected", 11),
+    ("dead_ends", 13),
+    ("blockers", 10),
+    ("next", 12),
+    ("proposals", 4),
+    ("findings", 4),
+)
+META_IDS = 4
+UNRECORDED_HEADING = "## Last session's unrecorded commands (this machine only; cite them to keep them)"
+UNRECORDED_HEADING_READ_ONLY = "## Last session's unrecorded commands (this machine only)"
+_TEMPLATE_HEADINGS = {line for text in GOALS_TEMPLATES.values() for line in text.splitlines() if line.startswith("#")}
+# Decisions a person made come before the agent's own when there isn't room for all. This only ranks entries.
+_BY_A_PERSON = re.compile(r"用户|作者|拍板|\b(?:user|human|owner|author|maintainer)\b", re.I)
 
 
 @dataclass
@@ -122,17 +164,22 @@ def _first_line(entry: str, width: int = 120) -> str:
     return line if len(line) <= width else line[: width - 3] + "..."
 
 
-def _goal_attention(diff: GoalDiff, root: Path) -> list[str]:
+def _goal_attention(diff: GoalDiff, root: Path, *, read_only: bool = False) -> list[str]:
     items = []
     if diff.unreadable_record:
         items.append(
-            ".shiftnote/approved.json is unreadable, so the goal layer cannot be verified. Ask the user to "
-            "re-approve with `shiftnote approve`."
+            ".shiftnote/approved.json is unreadable, so the goal layer cannot be verified. "
+            + ("Tell the user." if read_only else "Ask the user to re-approve with `shiftnote approve`.")
         )
     elif not diff.approved and (root / GOALS_PATH).is_file():
         items.append(
-            "The goals have never been approved by a human. Ask the user to review GOALS.md and "
-            ".shiftnote/config.toml, then run `shiftnote approve` in a terminal."
+            "The goals have never been approved by a human. "
+            + (
+                "Tell the user."
+                if read_only
+                else "Ask the user to review GOALS.md and .shiftnote/config.toml, then run `shiftnote approve` in a "
+                "terminal."
+            )
         )
     if diff.lowered:
         items.append(
@@ -224,10 +271,12 @@ def build_brief(
     expected_marker: str | None = None,
     retries: int = 3,
     retry_delay: float = 0.05,
+    limit: int | None = None,
 ) -> str:
     """The brief. ``skipped``: why checks were not re-run. ``created``: what a global hook just set up here.
     ``note``: a line about where the session runs, e.g. above the project. ``read_only`` avoids writing git
-    objects or running any check commands."""
+    objects or running any check commands. ``limit``: the most characters the agent takes from a hook; a longer
+    brief is condensed, and tells the agent to read the complete record."""
     if read_only:
         run = False
         skipped = skipped or "this session is read-only"
@@ -243,6 +292,7 @@ def build_brief(
         expected_marker=expected_marker,
         retries=retries,
         delay=retry_delay,
+        read_only=read_only,
     )
     uncommitted = (
         gitutil.uncommitted_paths(root, exclude=BOOKKEEPING) if read_only else uncommitted_changes(root, state)
@@ -267,14 +317,14 @@ def build_brief(
         now = run_check(root, check) if run and "brief" in check.when else None
         rows.append(CheckRow(check, saved, now, compare(check, saved, now, code_changed)))
 
-    attention = _goal_attention(goal_diff, root) if goal_diff else []
+    attention = _goal_attention(goal_diff, root, read_only=read_only) if goal_diff else []
     if stale_warning:
         attention.append(stale_warning)
     conflicts = list_conflicts(root)
     if conflicts:
         attention.append(
             f"Concurrent save conflict(s) preserved under .shiftnote/conflicts/ ({len(conflicts)} file(s)). "
-            "Review both sides before removing them."
+            + ("Tell the user; leave them in place." if read_only else "Review both sides before removing them.")
         )
     if created:
         made = [line.removeprefix("created ").removeprefix("updated ") for line in created
@@ -367,42 +417,42 @@ def build_brief(
     cut_heads, cut_commands = _cut_off(root, session, text)
     attention += cut_heads
 
-    out: list[str] = ["# shiftnote brief", ""]
+    intro: list[str] = []
     if session:
         models = ", ".join(session.get("models") or []) or "model unknown"
         who = f"{session.get('agent')} ({models})"
         if read_only:
-            out += [
+            intro += [
                 f"This session is read-only ({who}): checks were not re-run and no repository files were modified.",
-                "",
             ]
         elif session.get("session_id"):
-            out += [f"This session is recorded as {who} through shiftnote hooks. Shell commands are logged "
-                    "automatically; you don't need --agent or --model.", ""]  # fmt: skip
+            intro += [f"This session is recorded as {who} through shiftnote hooks. Shell commands are logged "
+                    "automatically; you don't need --agent or --model."]  # fmt: skip
         elif session.get("agent") in (None, "unknown"):
-            out += ["This session's agent is unknown. Run `shiftnote brief --agent <tool> --model <model>` so your "
-                    "work is attributed to you.", ""]  # fmt: skip
+            intro += ["This session's agent is unknown. Run `shiftnote brief --agent <tool> --model <model>` so your "
+                    "work is attributed to you."]  # fmt: skip
         else:
-            out += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
-                    "`shiftnote run -- <command>`.", ""]  # fmt: skip
+            intro += [f"This session is recorded as {who}. There are no hooks logging commands, so back claims with "
+                    "`shiftnote run -- <command>`."]  # fmt: skip
     if note:
-        out += [note, ""]
+        intro += [note]
+    out: list[str] = ["# shiftnote brief", ""]
+    for line in intro:
+        out += [line, ""]
     out.append("## Needs attention")
-    if attention:
-        out += [f"- {item}" for item in attention]
-    elif not rows or all(row.now is None for row in rows):
-        out.append("- No checks were run. See Checks below for the last recorded results.")
-    elif all(row.verdict == "confirmed" for row in rows):
-        out.append("- Nothing unusual: the checks agree with the last save.")
-    else:
-        out.append("- All checks run here passed. See Checks below for skipped checks and comparisons.")
+    if not attention:
+        if not rows or all(row.now is None for row in rows):
+            attention.append("No checks were run. See Checks below for the last recorded results.")
+        elif all(row.verdict == "confirmed" for row in rows):
+            attention.append("Nothing unusual: the checks agree with the last save.")
+        else:
+            attention.append("All checks run here passed. See Checks below for skipped checks and comparisons.")
+    out += [f"- {item}" for item in attention]
 
     out += ["", _goals_heading(goal_diff)]
     goals_path = root / GOALS_PATH
-    if goals_path.is_file():
-        out.append(handoff.clip(handoff.strip_comments(goals_path.read_text(encoding="utf-8")), GOALS_MAX_LINES))
-    else:
-        out.append("(no GOALS.md)")
+    goals = goals_path.read_text(encoding="utf-8") if goals_path.is_file() else None
+    out.append("(no GOALS.md)" if goals is None else handoff.clip(handoff.strip_comments(goals), GOALS_MAX_LINES))
 
     if status:
         rt_note = f" on {format_runtime(status.get('runtime'))}" if status.get("runtime") else ""
@@ -410,7 +460,8 @@ def build_brief(
         saved_at = f"{_short(commit)} at {status.get('saved_at')}{rt_note}{rev_note}"
     else:
         saved_at = "none"
-    out += ["", f"## Checks (last save: {saved_at})"]
+    checks_heading = f"## Checks (last save: {saved_at})"
+    out += ["", checks_heading]
     if skipped and rows:
         out.append(f"Not re-run: {skipped}.")
     if not rows:
@@ -423,13 +474,13 @@ def build_brief(
     if changes_section:
         out += ["", "## Since last save" if status else "## Work tree", *changes_section]
 
+    unrecorded_heading = UNRECORDED_HEADING_READ_ONLY if read_only else UNRECORDED_HEADING
     if cut_commands:
-        out += ["", "## Last session's unrecorded commands (this machine only; cite them to keep them)",
-                *cut_commands]  # fmt: skip
+        out += ["", unrecorded_heading, *cut_commands]
 
-    if previous:
-        out += ["", "## Recent sessions (`shiftnote review` for details)"]
-        out += [_session_line(r) for r in previous[:RECENT_SESSIONS]]
+    recent = [_session_line(r) for r in previous[:RECENT_SESSIONS]]
+    if recent:
+        out += ["", "## Recent sessions (`shiftnote review` for details)", *recent]
 
     out += ["", "## Handoff (HANDOFF.md)"]
     if not (root / HANDOFF_PATH).is_file():
@@ -450,8 +501,121 @@ def build_brief(
                 out.append(entry)
                 out += _entry_meta(entry, key, authors, lookup)
 
-    out += ["", "## Protocol", *[f"- {line}" for line in PROTOCOL]]
-    return "\n".join(out) + "\n"
+    out += ["", "## Protocol", *[f"- {line}" for line in (READ_ONLY_PROTOCOL if read_only else PROTOCOL)]]
+    full = "\n".join(out) + "\n"
+    if limit is None or size(full) <= limit:
+        return full
+
+    progress = recent[:1] + (["\n".join(changes_section)] if changes_section else []) + recent[1:]
+    parts = [
+        Section("## Needs attention", [Item(f"- {item}") for item in attention], 16),
+        Section(_goals_heading(goal_diff), _goal_items(goals or ""), 14,
+                empty="(no GOALS.md)" if goals is None else "(nothing written in GOALS.md yet)"),
+        Section("## Latest progress", [Item(line) for line in progress], 10, empty="(no earlier session recorded)"),
+    ]  # fmt: skip
+    if cut_commands:
+        newest_first = range(len(cut_commands) - 1, -1, -1)
+        parts.append(Section(unrecorded_heading, [Item(line) for line in cut_commands], 6, newest_first))
+    if sections:
+        titles = {key: title for key, title, _ in HANDOFF_VIEW}
+        for key, weight in CONDENSED_VIEW:
+            body = sections.get(key, "")
+            items = [Item(e, _short_meta(e, key, authors, lookup)) for e in handoff.entries(body)]
+            rank = _rank(key, items)
+            parts.append(Section(f"## {titles[key]}", items or ([Item(body)] if body else []), weight, rank))
+    else:
+        body = handoff.strip_comments(text)
+        empty = "(empty)" if (root / HANDOFF_PATH).is_file() else "(no HANDOFF.md)"
+        parts.append(Section("## Handoff (HANDOFF.md)", [Item(body)] if body else [], 60, empty=empty))
+    alarming_first = sorted(range(len(rows)), key=lambda i: not rows[i].alarming)
+    parts.append(Section(checks_heading, [_check_item(row, code_changed) for row in rows], 9, alarming_first,
+                         empty="(no checks defined in .shiftnote/config.toml)"))  # fmt: skip
+    head = "\n".join([*_condensed_notice(root, size(full), limit, text, goals, read_only=read_only), *intro])
+    protocol = READ_ONLY_PROTOCOL if read_only else SHORT_PROTOCOL
+    foot = "\n".join(["## Protocol", *[f"- {line}" for line in protocol]])
+    return condense(head, parts, foot, target=min(TARGET, limit))
+
+
+def _condensed_notice(
+    root: Path, length: int, limit: int, text: str, goals: str | None, *, read_only: bool
+) -> list[str]:
+    """What a condensed brief says first: that it is not the whole record, and where the whole record is."""
+
+    def measure(content: str) -> str:
+        return f"{len(content.splitlines()):,} lines, {len(content):,} characters"
+
+    lines = [
+        "# shiftnote brief (condensed)",
+        "",
+        f"IMPORTANT: this is only a summary. The full brief is {length:,} characters, over this agent's "
+        f"{limit:,}-character limit for hook output. Before you start work you MUST read the complete record "
+        "yourself, to the end, in parts if your tools return only part of a file. Do not rely on this summary alone.",
+    ]
+    if (root / HANDOFF_PATH).is_file():
+        lines.append(f"- Handoff, every entry in full: {root / HANDOFF_PATH} ({measure(text)})")
+    if goals is not None:
+        lines.append(f"- Goals: {root / GOALS_PATH} ({measure(goals)})")
+    lines.append(f"- Saved check results and past sessions, in the project folder: {STATUS_PATH}, {SESSIONS_DIR}/")
+    if read_only:
+        lines.append("- This session is read-only: read these files directly.")
+    else:
+        lines.append("- Full brief, with authors and evidence: run `shiftnote brief --no-run` in the project folder.")
+    return [*lines, ""]
+
+
+def _goal_items(goals: str) -> list[Item]:
+    """GOALS.md by heading, so that every part of the goals keeps some space. A heading can be a goal by itself, but
+    the template's own headings with nothing added are not: then there are no goals yet."""
+    blocks: list[list[str]] = [[]]
+    for line in handoff.strip_comments(goals).splitlines():
+        if line.startswith("#"):
+            blocks.append([])
+        if line.strip():
+            blocks[-1].append(line)
+    if all(line.strip() in _TEMPLATE_HEADINGS for b in blocks for line in b):
+        return []
+    return [Item("\n".join(b)) for b in blocks if b]
+
+
+def _rank(key: str, items: list[Item]) -> list[int]:
+    """Entry indexes, most important first. New entries go at the end of a section, so the latest come first."""
+    latest = list(range(len(items) - 1, -1, -1))
+    if key == "decisions":
+        rest = latest[1:]
+        return latest[:1] + sorted(rest, key=lambda i: not _BY_A_PERSON.search(items[i].text))
+    if key in ("blockers", "next"):
+        # Lists of open work: the first may be the most urgent and the last the most recent. Take from both ends.
+        both = [i for pair in zip(range(len(items)), latest, strict=True) for i in pair]
+        return list(dict.fromkeys(both))
+    return latest
+
+
+def _short_meta(entry: str, key: str, authors: dict, lookup) -> str:
+    """Who wrote an entry and what backs it, in one line. Evidence IDs survive when the entry is shortened."""
+    parts = []
+    record = authors.get(handoff.normalize(entry))
+    if record:
+        parts.append(f"{record.get('agent') or 'unknown'}, {str(record.get('started_at', ''))[:10]}")
+    ids = handoff.cited(entry)
+    for eid in ids[:META_IDS]:
+        rec, saved = lookup(eid)
+        if rec is None:
+            parts.append(f"{eid}: MISSING")
+        else:
+            code = "?" if rec.get("exit_code") is None else rec["exit_code"]
+            parts.append(f"{eid}: exit {code}{'' if saved else ', local only'}")
+    if len(ids) > META_IDS:
+        parts.append(f"+{len(ids) - META_IDS} more evidence ID(s)")
+    if key == "dead_ends" and not ids:
+        parts.append("no evidence")
+    return f"  [{'; '.join(parts)}]" if parts else ""
+
+
+def _check_item(row: CheckRow, code_changed: bool | None) -> Item:
+    said = [line.strip() for line in row.now.output_tail.splitlines() if line.strip()] if row.now else []
+    failed = row.now is not None and not row.now.ok
+    tail = f"  last output: {shorten(said[-1], 200)}" if failed and said else ""
+    return Item(f"- `{row.check.name}`: {row.describe(code_changed)}", tail)
 
 
 def _entry_meta(entry: str, key: str, authors: dict, lookup) -> list[str]:

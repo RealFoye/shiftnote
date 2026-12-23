@@ -197,6 +197,7 @@ def paths_from_patch(patch: str) -> list[str]:
 class Adapter:
     name = ""
     settings_hint = ""
+    context_limit: int | None = None  # most characters of session-start context the agent takes, if it has a limit
 
     def parse(self, event: str, payload: dict) -> HookInput:
         raise NotImplementedError
@@ -222,6 +223,9 @@ class Adapter:
 
 class ClaudeCode(Adapter):
     name = "claude-code"
+    # Longer additionalContext is replaced by a file path and a 2,000-character preview, and Claude isn't asked to
+    # read the file (code.claude.com/docs/en/hooks, checked 2026-12-22).
+    context_limit = 10_000
     edit_tools = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
     def parse(self, event: str, payload: dict) -> HookInput:

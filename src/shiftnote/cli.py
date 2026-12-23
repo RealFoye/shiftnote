@@ -308,6 +308,13 @@ def cmd_rerun(root: Path, eid: str, ident: Identity | None) -> int:
 
 
 def cmd_save(root: Path, *, if_needed: bool, ident: Identity | None) -> int:
+    if os.environ.get(hooks.READ_ONLY_ENV) == "1":
+        print(
+            f"shiftnote: not saved: {hooks.READ_ONLY_ENV}=1 makes this session read-only. "
+            "No checks were run and nothing was written.",
+            file=sys.stderr,
+        )
+        return 2
     cfg = load_config(root)
     cur = current_session(root, ident)
     observe(root, cur)

@@ -42,6 +42,7 @@ The agent's instructions are in [docs/AGENT_START.md](https://github.com/RealFoy
 What the hooks do automatically:
 
 - **Session start:** the agent gets a brief. It re-runs the checks, compares them with the last save, shows the record with the author and evidence of each entry, and flags anything suspicious. A session that resumes with the code as it left it, or carries on after its context was compacted, skips the re-run: there is no handoff to verify.
+- **Long records:** Claude Code cuts hook output over 10,000 characters down to a short preview. When a brief is longer than that, Claude Code gets a condensed one instead (8,000 characters at most). It opens by telling the agent where the complete record is and that it must read it before starting work. Then come the goals, latest progress, decisions (the user's first), rejected options, dead ends, blockers, next steps and latest check results. Shortened entries are marked, headings say how many entries are shown, and each entry keeps up to four evidence IDs, with `local only` on those not yet saved with the project. No model is called, the record itself is never changed, and `shiftnote brief` still prints everything.
 - **Every shell command** is logged locally with its exit code and output tail. When `HANDOFF.md` cites a logged command's ID, the next save turns it into evidence in the repo. Commands nobody cites never leave the machine.
 - **Before the agent stops:** it is asked once to update `HANDOFF.md`. This happens when it committed work without doing so, or every 10 turns, so decisions made purely in conversation are kept too. The reminder lists the commands it ran, so it can cite them. If the turn committed work, the checks run and their result is saved with that commit. Edits not yet committed wait for their commit, so ordinary turns end without running the test suite.
 - **Cut off mid-work:** when a turn ends on an error such as a usage limit (Claude Code and Antigravity report it), or a session stops mid-turn without a word (Codex), the next session's brief says its last steps may be missing from `HANDOFF.md` and lists the commands it ran after its last update. Switching to another agent when one runs out of quota loses less.
@@ -207,12 +208,12 @@ Checked against each agent's hook documentation, then run for real with all thre
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Brief at session start | yes | yes | yes |
+| Brief at session start | yes; condensed when over 10,000 characters | yes | yes |
 | Shell commands recorded | yes, with exit codes | yes; the hook gives only output, so the exit code is looked up in Codex's session log (best effort) | yes, with exit codes and output |
 | Model name | from SessionStart or the transcript | in every hook | in every hook |
 | Handoff reminder before stopping | yes | yes | yes |
 | Guards `.shiftnote/` (and goal files when locked) from edits | yes | yes (`apply_patch`) | not yet |
-| Read-only sessions (`read_only`, `plan`, or `SHIFTNOTE_READ_ONLY=1`) | zero-write brief, no checks run, no stop block | zero-write brief, no checks run, no stop block | zero-write brief, no checks run, no stop block |
+| Read-only sessions (`read_only`, `plan`, or `SHIFTNOTE_READ_ONLY=1`) | zero-write brief that asks only to read, verify and report; no checks run, no stop block | same | same |
 | Turn cut off by an error, e.g. a usage limit | yes (`StopFailure`) | no hook event; the next brief notices the unfinished turn | yes (`Stop` with an error reason) |
 | Global hooks, once for all projects | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR` respected) | `~/.codex/hooks.json` (`$CODEX_HOME` respected), trusted once in `/hooks` | `~/.gemini/config/hooks.json` |
 

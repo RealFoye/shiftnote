@@ -331,6 +331,7 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
                     session=ephemeral,
                     skipped="this session is read-only",
                     note=note,
+                    limit=adapter.context_limit,
                 )
                 return adapter.context(text)
             return adapter.nothing()
@@ -344,7 +345,8 @@ def _act(adapter: Adapter, inp: HookInput, payload: dict, root: Path, *, scope: 
             _prune_claims(root)
             _export_session(cur)
             skip = _skip_reason(root, inp, cur)
-            text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note)
+            text = build_brief(root, cfg, run=skip is None, session=cur, skipped=skip, created=created, note=note,
+                               limit=adapter.context_limit)  # fmt: skip
             cur["tree_seen"] = capture(root).tree  # what this session saw when it (re)started
             save_state(root, cur)
             return adapter.context(text)
@@ -424,15 +426,21 @@ def _above(adapter: Adapter, inp: HookInput, payload: dict, where: Path, user: U
         prune_session_index()
         if len(projects) == 1:
             remember_root(agent, sid, projects[0])
+            records = "." if _is_read_only(inp) else "; shiftnote records the work you do there."
             note = (f"This session runs in {where}, a folder above the project. This brief is for "
-                    f"{projects[0].name}/; shiftnote records the work you do there.")  # fmt: skip
+                    f"{projects[0].name}/{records}")  # fmt: skip
             return _act(adapter, inp, payload, projects[0], scope="global", note=note)
         if projects:
             names = ", ".join(f"{p.name}/" for p in projects)
+            if _is_read_only(inp):
+                advice = (f"This session is read-only: before you look into one, read its {HANDOFF_PATH} and "
+                          f"{GOALS_PATH} directly, and don't change anything there.")  # fmt: skip
+            else:
+                advice = ("Before you work in one, run `shiftnote brief` there and read it. "
+                          "shiftnote records your work in the project it touches.")  # fmt: skip
             return adapter.context(
                 f"# shiftnote\n\nThis session runs in {where}, which holds several projects with a handoff "
-                f"record: {names}. Before you work in one, run `shiftnote brief` there and read it. "
-                "shiftnote records your work in the project it touches.\n"
+                f"record: {names}. {advice}\n"
             )
         return adapter.nothing()
 
