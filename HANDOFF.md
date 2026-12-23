@@ -10,8 +10,6 @@
 - 0.3.0（全局 hook、提速、被打断提示）已发布并装到作者电脑上，但还没在三家真实应用的新会话里跑过，只用录下来的 hook 输入测过。
 - 2026-12-15 仓库已公开（https://github.com/RealFoye/shiftnote），0.2.0 已发布到 PyPI（https://pypi.org/project/shiftnote/），GitHub Release v0.2.0 带安装包和发布证明。
 
-- 2026-12-23 `fix/claude-brief-limit` 已提交（82b8df3、6b84afa），还没推到 GitHub：Antigravity 的派单通道被宿主设成只读，不能提交也不能推送；Claude Code 所在环境没有 GitHub 登录（`git push --dry-run` 要用户名）。需要作者推送，或给其中一个 agent 推送权限。
-
 ## 下一步
 
 - 在新会话里实测三件事（作者在 Codex 里先用 `/hooks` 确认一次新 hook）：在已有记录的项目的上层文件夹里开会话，能拿到项目的简报、命令记到项目里；恢复会话不重跑检查；Claude Code 额度用完（StopFailure）后，下一个会话的简报列出没记下的命令。另外看第一次在没有记录的桌面项目里开会话时，自动建记录是否顺利、agent 有没有告诉作者。
@@ -24,7 +22,7 @@
   - "决策""发现"里没有证据的说法要不要也在简报里标出来（这次 c3、c4 两组没有差别，样本小）；
   - shiftnote 让 Codex 多用 27% 的输入 token，可以先看看是哪部分在花。
 - 在真实 Claude Code 新会话里验证：长记录的精简简报、Plan 模式的只读说明、批准计划后能否恢复正常交接。
-- 推送 `fix/claude-brief-limit` 后先看 `windows-latest` CI，全绿再合进 `main`：`tests/test_windows.py` 里有 8 个用例只在 Windows 上跑，这一版也还没在 Windows、macOS 和其他 Python 版本上跑过（目前只有 Linux + Python 3.13：373 个通过 [ev-77073d] [ev-54df36]）。
+- 待作者决定：把 `fix/claude-brief-limit` 合进 `main`。CI 已全绿，`main` 还停在 482079c（0.5.0）。真实 Windows 客户端里的 hook 仍没验证过。
 - 待作者决定：是否发 0.5.1（版本号没动，更新日志写在 Unreleased）；本仓库的 `.claude/settings.json` 要不要重跑 `shiftnote install claude-code`，好让 Windows 协作者的 `PowerShell` 命令也被记录。
 - 待定：`run`、`rerun`、`check`、`brief`、`approve` 是否也遵守 `SHIFTNOTE_READ_ONLY=1`；只读会话里 `.shiftnote/` 编辑被拒的提示是否改成只读措辞。
 - 待解决（作者提出）：Plan 模式转为可写后，如果第一次操作就是修改 `HANDOFF.md`，第一条决策可能缺少作者归属。旧版本也有这个问题，留待后续处理。
@@ -208,6 +206,7 @@
 - 2026-12-18 本机安装：`~/.local` 里的 shiftnote（anaconda 的 Python，pip --user）从 PyPI 升级到 0.3.0；`shiftnote install --global` 写了三家的用户 hook，原来的 hook（Orca 等）和其他设置都没变，每个文件旁边有 `.shiftnote-backup`。在被跳过的项目里和桌面以外的文件夹里跑真实的全局 hook 命令，没有输出、没有建任何文件；doctor 在家目录、本项目和另一个已有记录的项目里都是 PASS。三家实际跑 agent 的进程，PATH 里都有 `~/.local/bin`（Antigravity 的主窗口进程没有，但 agent 跑在它的 language server 里，那里有），所以全局 hook 找得到 shiftnote。
 
 - 2026-12-23 Antigravity（gemini-4-neon-high，只读派单，没跑测试）分两轮审阅了这一版，结论是可以推送。第一轮的意见里有三条成立，已修：`file_lock` 等锁超过 1 秒后不再重试 Windows 的短暂拒绝访问；私有存储下 0.5.0 存的信任摘要升级后不认；`doctor` 读带 BOM 的 `HANDOFF.md` 会少算条目。两条没采纳，它复核后同意：`json.loads` 读字节时本来就认 BOM；精简简报某栏放不下时会写明“not shown”，不是悄悄丢掉。
+- 2026-12-23 作者让 app 里的 Antigravity 推送了 `fix/claude-brief-limit`（ade91ee）。CI 10 个任务全部通过（ubuntu-latest 和 windows-latest，Python 3.11–3.15）：https://github.com/RealFoye/shiftnote/actions/runs/51277543887 。这是 Windows 修复第一次在真 Windows 上跑，包括那 8 个只在 Windows 上跑的用例。macOS 上 373 个通过、8 个跳过，ruff 通过，这是 Antigravity 报告的（作者转贴）。
 
 ## 目标修改提议
 

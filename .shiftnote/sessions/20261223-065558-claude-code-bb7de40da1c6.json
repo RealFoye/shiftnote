@@ -11,10 +11,14 @@
     "label": "linux"
   },
   "started_at": "2026-12-23T06:55:58.365+00:00",
-  "last_seen_at": "2026-12-23T07:15:13+00:00",
+  "last_seen_at": "2026-12-23T07:28:07+00:00",
   "start_commit": "482079cb2db983eafd4e4c1fab245df7e0ebaeb7",
-  "end_commit": "6b84afa0fd58349df093fa872664f36b0a52a98b",
+  "end_commit": "ade91ee842234916c5beb74641d3907957522088",
   "commits": [
+    {
+      "sha": "ade91ee842234916c5beb74641d3907957522088",
+      "subject": "Record the Windows parity work, its review and the pending push"
+    },
     {
       "sha": "6b84afa0fd58349df093fa872664f36b0a52a98b",
       "subject": "Bring Windows in line with macOS and Linux"

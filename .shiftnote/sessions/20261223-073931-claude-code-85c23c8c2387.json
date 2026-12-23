@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "key": "20261223-073931-claude-code-85c23c8c2387",
+  "agent": "claude-code",
+  "session_id": "6da4a1f9-20c8-44c6-a025-c36cc408e165",
+  "models": [
+    "claude-opus-5-6"
+  ],
+  "runtime": {
+    "os": "linux",
+    "label": "linux"
+  },
+  "started_at": "2026-12-23T07:39:31.279+00:00",
+  "last_seen_at": "2026-12-23T08:10:10+00:00",
+  "start_commit": "ade91ee842234916c5beb74641d3907957522088",
+  "end_commit": "ade91ee842234916c5beb74641d3907957522088",
+  "commits": [],
+  "handoff": {
+    "added": {
+      "findings": [
+        "- 2026-12-23 作者让 app 里的 Antigravity 推送了 `fix/claude-brief-limit`（ade91ee）。CI 10 个任务全部通过（ubuntu-latest 和 windows-latest，Python 3.11–3.15）：https://github.com/RealFoye/shiftnote/actions/runs/51277543887 。这是 Windows 修复第一次在真 Windows 上跑，包括那 8 个只在 Windows 上跑的用例。macOS 上 373 个通过、8 个跳过，ruff 通过，这是 Antigravity 报告的（作者转贴）。"
+      ],
+      "next": [
+        "- 待作者决定：把 `fix/claude-brief-limit` 合进 `main`。CI 已全绿，`main` 还停在 482079c（0.5.0）。真实 Windows 客户端里的 hook 仍没验证过。"
+      ]
+    },
+    "removed": {
+      "blockers": [
+        "- 2026-12-23 `fix/claude-brief-limit` 已提交（82b8df3、6b84afa），还没推到 GitHub：Antigravity 的派单通道被宿主设成只读，不能提交也不能推送；Claude Code 所在环境没有 GitHub 登录（`git push --dry-run` 要用户名）。需要作者推送，或给其中一个 agent 推送权限。"
+      ],
+      "next": [
+        "- 推送 `fix/claude-brief-limit` 后先看 `windows-latest` CI，全绿再合进 `main`：`tests/test_windows.py` 里有 8 个用例只在 Windows 上跑，这一版也还没在 Windows、macOS 和其他 Python 版本上跑过（目前只有 Linux + Python 3.13：373 个通过 [ev-77073d] [ev-54df36]）。"
+      ]
+    }
+  },
+  "checks": {
+    "tests": "unavailable",
+    "lint": "unavailable"
+  },
+  "saved_at": "2026-12-23T08:10:09+00:00"
+}
